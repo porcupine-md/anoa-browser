@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: in progress — Phases 0–5 done (2026-10-17)
+- Status: done — Phases 0–6 (2026-10-17); open: first tagged release and the Homebrew formula (need owner sign-off)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -181,6 +181,16 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
 ### Phase 6 — Packaging
 - Release workflow: tagged builds attach `anoa-engine-{macos-universal,linux-x86_64,linux-aarch64,windows-x64}`.
 - Homebrew formula in `porcupine-md/tap`, install script, `SKILL.md` for `.claude/skills/anoa-engine/`.
+- **Result (done):** `.github/workflows/release.yml` (tag `v*` → macOS universal, Linux x86_64 + aarch64, Windows x64,
+  SHA256SUMS, GitHub release; verified with a manual run: 957 KB / 560 KB / 525 KB / 500 KB), `scripts/install.sh`,
+  `packaging/skills/anoa-engine/SKILL.md`. Not done without sign-off: pushing a `v0.1.0` tag and adding a formula to
+  the `porcupine-md/tap` repository.
+
+## Final verification (2026-10-17)
+
+CI on `main`, all three runners green: agent CLI 54/54, MCP 59/59, MCP stdio, phase 3, Puppeteer + Playwright in
+window and headless mode (plus the transport self-test on macOS/Linux). Manual run on macOS against live sites
+(Hacker News, Wikipedia): open, snapshot, click, wait, get, eval, screenshot, pdf, named tabs, network, close.
 
 ## 6. Testing strategy
 
