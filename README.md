@@ -37,6 +37,7 @@ Prints `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>` (same l
 | `--remote-debugging-port=N` | enable CDP on 127.0.0.1:N (`0` = random port) |
 | `--remote-allow-origins=a,b\|*` | allow WebSocket connections that send an `Origin` header |
 | `--user-data-dir=PATH` | separate persistent profile |
+| `--headless` (also `--headless=new`) | no visible window, no Dock icon, never steals focus |
 
 `ANOA_DEBUG=1` logs CDP traffic to stderr (macOS/Linux).
 
@@ -60,6 +61,15 @@ src/platform/mac.mm           AppKit + WKWebView
 src/platform/gtk.cpp          GTK3 + WebKitGTK
 src/platform/win.cpp          Win32 + WebView2
 ```
+
+### Headless
+
+`puppeteer.launch({ executablePath: '/path/to/anoa-engine' })` passes `--headless` and gets a headless browser.
+
+- macOS: borderless window placed outside every display (WebKit keeps rendering, rAF and screenshots work), accessory app.
+- Linux: `GtkOffscreenWindow` — nothing is mapped, but GTK still needs a display connection (use `xvfb-run` on servers).
+- Windows: hidden host window, WebView2 kept visible.
+- JavaScript dialogs are dismissed automatically when no CDP client is attached.
 
 ## What works (macOS / Linux)
 

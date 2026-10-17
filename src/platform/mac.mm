@@ -9,7 +9,7 @@
 
 #include "../browser.hpp"
 
-static const CGFloat kToolbar = 36;
+static CGFloat kToolbar = 36;   // 0 in headless mode (no address bar)
 class MacTab;
 
 static NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
@@ -20,6 +20,14 @@ static std::string str(NSString* s) { return s ? std::string(s.UTF8String) : std
 @end
 @implementation AnoaWebView
 - (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+@end
+
+/// Headless windows are borderless (so they can live off-screen) but must still take key status.
+@interface AnoaWindow : NSWindow
+@end
+@implementation AnoaWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
 @end
 
 /// One script message handler per user content controller, routing by web view.
@@ -55,9 +63,9 @@ public:
             cfg.preferences.elementFullscreenEnabled = YES;
         }
         webView = [[AnoaWebView alloc] initWithFrame:NSZeroRect configuration:cfg];
-        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800 + kToolbar)
-                                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                               backing:NSBackingStoreBuffered defer:NO];
+        NSWindowStyleMask style = gBrowser.headless ? NSWindowStyleMaskBorderless
+            : NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        window = [[AnoaWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800 + kToolbar) styleMask:style backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.acceptsMouseMovedEvents = YES;
         window.title = @"New Tab";
@@ -89,6 +97,13 @@ public:
     void buildUI() {
         NSView* content = [[NSView alloc] initWithFrame:[window contentRectForFrameRect:window.frame]];
         CGFloat w = content.bounds.size.width, h = content.bounds.size.height;
+        if (gBrowser.headless) {
+            webView.frame = content.bounds;
+            webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            [content addSubview:webView];
+            window.contentView = content;
+            return;
+        }
         NSView* bar = [[NSView alloc] initWithFrame:NSMakeRect(0, h - kToolbar, w, kToolbar)];
         bar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
         NSArray* icons = @[ @"chevron.left", @"chevron.right", @"arrow.clockwise" ];
@@ -202,10 +217,10 @@ public:
         }];
     }
     void focus() override {
-        if (!window.isKeyWindow) {
-            [window makeKeyAndOrderFront:nil];
-            [NSApp activateIgnoringOtherApps:YES];
-        }
+        if (window.isKeyWindow) return;
+        if (gBrowser.headless) return [window makeKeyWindow];   // never steal focus from the user
+        [window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
     }
     static NSEventModifierFlags flags(int m) {
         NSEventModifierFlags f = 0;
@@ -305,6 +320,12 @@ static MacTab* tabFor(WKWebView* wv) {
 }
 
 static void showTab(MacTab* t, bool background) {
+    if (gBrowser.headless) {
+        // On screen as far as WebKit is concerned (so it renders and runs rAF), but outside every display.
+        [t->window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        [t->window orderFrontRegardless];
+        return;
+    }
     if (!gBrowser.tabs.empty()) {
         auto* last = static_cast<MacTab*>(gBrowser.tabs.back().get());
         NSRect f = last->window.frame;
@@ -398,6 +419,7 @@ static void showTab(MacTab* t, bool background) {
         tab->onDialog(str(type), str(msg), str(def), [reply](bool ok, std::string text) { reply(ok, ns(text)); });
         return;
     }
+    if (gBrowser.headless) return reply(NO, nil);   // nobody can see it: dismiss
     NSAlert* a = [NSAlert new];
     a.messageText = msg;
     [a addButtonWithTitle:@"OK"];
@@ -474,7 +496,8 @@ namespace platform {
 
 void init() {
     [NSApplication sharedApplication];
-    NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+    NSApp.activationPolicy = gBrowser.headless ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
+    if (gBrowser.headless) kToolbar = 0;
     gApp = [AnoaApp new];
     NSApp.delegate = gApp;
     gRouter = [AnoaRouter new];
@@ -483,7 +506,7 @@ void init() {
 }
 
 void run() {
-    [NSApp activateIgnoringOtherApps:YES];
+    if (!gBrowser.headless) [NSApp activateIgnoringOtherApps:YES];
     [NSApp run];
 }
 

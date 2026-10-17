@@ -156,6 +156,7 @@ public:
     int ctxSeq = 0;
     std::set<std::string> allowOrigins;
     int port = -1;   // -1 = CDP disabled
+    bool headless = false;
 
     int nextCtx() { return ++ctxSeq; }
     Tab* tab(const std::string& id);

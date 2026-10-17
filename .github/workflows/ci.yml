@@ -55,6 +55,8 @@ jobs:
         run: |
           node smoke.mjs
           node playwright.mjs
+          ANOA_HEADLESS=1 node smoke.mjs
+          ANOA_HEADLESS=1 node playwright.mjs
 
       - name: Test (Linux, Xvfb)
         if: runner.os == 'Linux'
@@ -62,4 +64,6 @@ jobs:
         env:
           ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
           NO_AT_BRIDGE: 1
-        run: xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'
+        run: >-
+          xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c
+          'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'

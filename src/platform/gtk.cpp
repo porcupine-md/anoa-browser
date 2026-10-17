@@ -76,6 +76,14 @@ public:
         webkit_settings_set_enable_developer_extras(s, TRUE);
         webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
 
+        if (gBrowser.headless) {
+            // Rendered into an off-screen buffer: nothing is mapped on the display.
+            window = gtk_offscreen_window_new();
+            gtk_widget_set_size_request(GTK_WIDGET(view), 1280, 800);
+            gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+            connectSignals();
+            return;
+        }
         window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         gtk_window_set_default_size(GTK_WINDOW(window), 1280, 836);
         gtk_window_set_title(GTK_WINDOW(window), "New Tab");
@@ -102,15 +110,19 @@ public:
             auto u = normalizeURL(gtk_entry_get_text(e));
             if (!u.empty()) { t->load(u, ""); gtk_widget_grab_focus(GTK_WIDGET(t->view)); }
         }), this);
+        connectSignals();
+    }
+
+    void connectSignals() {
         g_signal_connect(window, "destroy", CB(+[](GtkWidget*, GtkTab* t) { t->window = nullptr; t->onClosed(); }), this);
         g_signal_connect(view, "close", CB(+[](WebKitWebView*, GtkTab* t) { t->close(); }), this);
         g_signal_connect(view, "notify::title", CB(+[](GObject*, GParamSpec*, GtkTab* t) {
             const char* title = webkit_web_view_get_title(t->view);
-            gtk_window_set_title(GTK_WINDOW(t->window), title && *title ? title : t->urlString().c_str());
+            if (!gBrowser.headless) gtk_window_set_title(GTK_WINDOW(t->window), title && *title ? title : t->urlString().c_str());
             t->onTitle();
         }), this);
         g_signal_connect(view, "notify::uri", CB(+[](GObject*, GParamSpec*, GtkTab* t) {
-            if (gtk_widget_has_focus(t->entry)) return;
+            if (!t->entry || gtk_widget_has_focus(t->entry)) return;
             auto u = t->url();
             gtk_entry_set_text(GTK_ENTRY(t->entry), u == "about:blank" ? "" : u.c_str());
         }), this);
@@ -142,7 +154,11 @@ public:
             return GTK_WIDGET(p->view);
         }), this);
         g_signal_connect(view, "script-dialog", CB(+[](WebKitWebView*, WebKitScriptDialog* d, GtkTab* t) -> gboolean {
-            if (!gBrowser.isAttached(t)) return FALSE;   // default GTK dialog
+            if (!gBrowser.isAttached(t)) {
+                if (!gBrowser.headless) return FALSE;   // default GTK dialog
+                webkit_script_dialog_close(d);          // nobody can see it: dismiss
+                return TRUE;
+            }
             const char* types[] = {"alert", "confirm", "prompt", "beforeunload"};
             auto type = webkit_script_dialog_get_dialog_type(d);
             std::string def = type == WEBKIT_SCRIPT_DIALOG_PROMPT ? webkit_script_dialog_prompt_get_default_text(d) : "";
@@ -183,7 +199,7 @@ public:
 
     void show(bool background) {
         gtk_widget_show_all(window);
-        if (!background) gtk_window_present(GTK_WINDOW(window));
+        if (!background && !gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
     }
 
     void loadChanged(WebKitLoadEvent ev) {
@@ -369,7 +385,7 @@ public:
     }
 
     void focus() override {
-        gtk_window_present(GTK_WINDOW(window));
+        if (!gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
         gtk_widget_grab_focus(GTK_WIDGET(view));
     }
     static guint state(int m) {
@@ -456,7 +472,9 @@ public:
             }, c);
     }
     void setViewport(double w, double h) override {
-        if (w > 0 && h > 0) gtk_window_resize(GTK_WINDOW(window), (int)w, (int)h + gtk_widget_get_allocated_height(toolbar));
+        if (w <= 0 || h <= 0) return;
+        if (gBrowser.headless) gtk_widget_set_size_request(GTK_WIDGET(view), (int)w, (int)h);
+        else gtk_window_resize(GTK_WINDOW(window), (int)w, (int)h + gtk_widget_get_allocated_height(toolbar));
     }
     double backingScale() override { return gtk_widget_get_scale_factor(GTK_WIDGET(view)); }
     void setUserAgent(const std::string& ua) override { webkit_settings_set_user_agent(webkit_web_view_get_settings(view), ua.empty() ? nullptr : ua.c_str()); }

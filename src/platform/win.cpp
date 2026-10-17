@@ -99,14 +99,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::wstring url = L"about:blank", dataDir, extra;
     int port = -1;
+    bool headless = false;
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i];
         if (a.rfind(L"--remote-debugging-port=", 0) == 0) port = _wtoi(a.c_str() + 24);
         else if (a.rfind(L"--remote-allow-origins=", 0) == 0) extra += L" " + a;
+        else if (a == L"--headless" || (a.rfind(L"--headless=", 0) == 0 && a != L"--headless=false")) headless = true;
         else if (a.rfind(L"--user-data-dir=", 0) == 0) dataDir = a.substr(16);
         else if (a == L"--help" || a == L"-h") {
             printf("anoa-engine — WebView2 browser with a Chrome DevTools Protocol endpoint\n\n"
-                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>]\n");
+                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless]\n");
             return 0;
         } else if (a.rfind(L"-", 0) != 0) url = normalizeURL(a);
     }
@@ -130,7 +132,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     gEdit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, gWnd, nullptr, inst, nullptr);
     SendMessageW(gEdit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
     gEditProc = (WNDPROC)SetWindowLongPtrW(gEdit, GWLP_WNDPROC, (LONG_PTR)editProc);
-    ShowWindow(gWnd, show);
+    // Headless: the host window is never shown; WebView2 is told it is visible so it keeps rendering.
+    if (!headless) ShowWindow(gWnd, show);
     layout();
 
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
@@ -146,6 +149,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                 [url](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
                     if (!c) return S_OK;
                     gController = c;
+                    gController->put_IsVisible(TRUE);
                     gController->get_CoreWebView2(&gView);
                     layout();
                     EventRegistrationToken tok;

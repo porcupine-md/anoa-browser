@@ -16,6 +16,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (startsWith(a, "--remote-debugging-port=")) gBrowser.port = atoi(a.c_str() + 24);
+        else if (a == "--headless" || (startsWith(a, "--headless=") && a != "--headless=false")) gBrowser.headless = true;
         else if (startsWith(a, "--remote-allow-origins=")) {
             std::string v = a.substr(23);
             for (size_t p = 0; p != std::string::npos;) {
@@ -26,7 +27,7 @@ int main(int argc, char** argv) {
         } else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
         else if (a == "--help" || a == "-h") {
             printf("anoa-engine %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
-                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>]\n",
+                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless]\n",
                    kAppVersion);
             return 0;
         } else if (!startsWith(a, "-")) startURL = normalizeURL(a);

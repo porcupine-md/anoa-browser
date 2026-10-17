@@ -20,7 +20,7 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`, ...(process.env.ANOA_HEADLESS ? ['--headless'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
 const ws = await new Promise((resolve, reject) => {
   proc.stderr.on('data', d => { const m = /DevTools listening on (ws:\/\/\S+)/.exec(String(d)); if (m) resolve(m[1]); });
   setTimeout(() => reject(new Error('no DevTools line')), 10000);
