@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: proposed
+- Status: in progress — Phase 0 done (2026-10-17)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -115,6 +115,9 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
 - `AgentTransport` interface + `WebSocketTransport` + `InProcessTransport`.
 - `--auth-token` on the server; `/json/version` advertises nothing new.
 - **Done when:** a unit test drives `Runtime.evaluate` through both transports.
+- **Result (done):** `src/ws.hpp`, `src/agent/transport.*`, `--auth-token`, hidden `--self-test`.
+  e2e `test/transport.mjs` (self-test through both transports + auth over HTTP/WebSocket/Puppeteer) passes on
+  macOS and Linux, window and headless. The DevTools line is now printed once the first page target exists.
 
 ### Phase 1 — CLI core verbs (the agent loop)
 - Port `Session`, `__anoa` helper, and verbs: `open`, `back/forward/reload`, `snapshot [-i]`, `click`, `fill`,

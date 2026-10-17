@@ -18,4 +18,4 @@ COPY third_party third_party
 COPY src src
 RUN cmake -S . -B build && cmake --build build -j"$(nproc)"
 COPY test/*.mjs test/
-CMD ["sh", "-c", "cd test && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'"]
+CMD ["sh", "-c", "cd test && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node transport.mjs && node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'"]

@@ -53,6 +53,7 @@ jobs:
         env:
           ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
         run: |
+          if [ "$RUNNER_OS" != "Windows" ]; then node transport.mjs; fi
           node smoke.mjs
           node playwright.mjs
           ANOA_HEADLESS=1 node smoke.mjs
@@ -66,4 +67,4 @@ jobs:
           NO_AT_BRIDGE: 1
         run: >-
           xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c
-          'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'
+          'node transport.mjs && node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'

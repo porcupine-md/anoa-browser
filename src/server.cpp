@@ -16,39 +16,9 @@
 #include <thread>
 
 #include "browser.hpp"
+#include "ws.hpp"
 
 namespace {
-
-// ---- SHA-1 (WebSocket accept key only) ----
-std::string sha1(const std::string& msg) {
-    uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
-    std::string m = msg;
-    uint64_t bits = (uint64_t)msg.size() * 8;
-    m += (char)0x80;
-    while (m.size() % 64 != 56) m += (char)0;
-    for (int i = 7; i >= 0; i--) m += (char)(bits >> (i * 8));
-    auto rol = [](uint32_t v, int n) { return (v << n) | (v >> (32 - n)); };
-    for (size_t off = 0; off < m.size(); off += 64) {
-        uint32_t w[80];
-        for (int i = 0; i < 16; i++)
-            w[i] = (uint8_t)m[off + i * 4] << 24 | (uint8_t)m[off + i * 4 + 1] << 16 | (uint8_t)m[off + i * 4 + 2] << 8 | (uint8_t)m[off + i * 4 + 3];
-        for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-        for (int i = 0; i < 80; i++) {
-            uint32_t f, k;
-            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
-            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
-            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
-            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
-            uint32_t tmp = rol(a, 5) + f + e + k + w[i];
-            e = d; d = c; c = rol(b, 30); b = a; a = tmp;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
-    }
-    std::string out;
-    for (auto v : h) for (int i = 3; i >= 0; i--) out += (char)(v >> (i * 8));
-    return out;
-}
 
 struct Client {
     int fd;
@@ -67,14 +37,7 @@ struct Client {
         return true;
     }
     void sendFrame(uint8_t op, const std::string& payload) {
-        if (closed) return;
-        std::string f(1, (char)(0x80 | op));
-        size_t n = payload.size();
-        if (n < 126) f += (char)n;
-        else if (n < 65536) { f += (char)126; f += (char)(n >> 8); f += (char)(n & 0xff); }
-        else { f += (char)127; for (int i = 7; i >= 0; i--) f += (char)((uint64_t)n >> (i * 8)); }
-        f += payload;
-        writeAll(f);
+        if (!closed) writeAll(ws::frame(op, payload, false));
     }
     void close() {
         if (closed.exchange(true)) return;
@@ -83,7 +46,7 @@ struct Client {
 };
 
 void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
-    const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Internal Server Error";
+    const char* reason = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Internal Server Error";
     c.writeAll("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " +
                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
     c.close();
@@ -169,6 +132,19 @@ void serve(int fd) {
     // DNS-rebinding guard, same rule as Chrome.
     if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
 
+    // --auth-token: "Authorization: Bearer <token>" or "?token=<token>" on every request.
+    if (!gBrowser.authToken.empty()) {
+        std::string given = h["authorization"];
+        if (startsWith(given, "Bearer ")) given = given.substr(7);
+        for (size_t p = 0; p < query.size();) {
+            size_t q = query.find('&', p);
+            std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            if (startsWith(kv, "token=")) given = kv.substr(6);
+            p = q == std::string::npos ? query.size() : q + 1;
+        }
+        if (given != gBrowser.authToken) { respond(*c, 401, "Unauthorized", "text/plain"); ::close(fd); return; }
+    }
+
     std::string upgrade = h["upgrade"];
     for (auto& ch : upgrade) ch = (char)tolower(ch);
     if (upgrade != "websocket") {
@@ -189,7 +165,7 @@ void serve(int fd) {
     if (startsWith(path, "/devtools/page/")) pageTab = path.substr(15);
     else if (!startsWith(path, "/devtools/browser")) { respond(*c, 404, "Not found", "text/plain"); ::close(fd); return; }
 
-    std::string accept = base64(sha1(h["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+    std::string accept = ws::acceptKey(h["sec-websocket-key"]);
     c->writeAll("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
     platform::post([c, pageTab] {
         if (!pageTab.empty() && !gBrowser.tab(pageTab)) return c->close();
@@ -197,39 +173,19 @@ void serve(int fd) {
         c->connId = conn->id;
     });
 
-    // ---- WebSocket frames (RFC 6455) ----
+    // ---- WebSocket frames ----
     std::string frag;
     while (!c->closed) {
-        while (buf.size() >= 2) {
-            uint8_t b0 = buf[0], b1 = buf[1];
-            uint64_t len = b1 & 0x7f;
-            size_t off = 2;
-            if (len == 126) { if (buf.size() < 4) break; len = (uint8_t)buf[2] << 8 | (uint8_t)buf[3]; off = 4; }
-            else if (len == 127) { if (buf.size() < 10) break; len = 0; for (int i = 2; i < 10; i++) len = len << 8 | (uint8_t)buf[i]; off = 10; }
-            bool masked = b1 & 0x80;
-            if (buf.size() < off + (masked ? 4 : 0) + len) break;
-            uint8_t mask[4] = {0, 0, 0, 0};
-            if (masked) { memcpy(mask, buf.data() + off, 4); off += 4; }
-            std::string payload = buf.substr(off, len);
-            if (masked) for (size_t i = 0; i < payload.size(); i++) payload[i] ^= mask[i & 3];
-            buf.erase(0, off + len);
-            switch (b0 & 0x0f) {
-            case 0: case 1:
-                frag += payload;
-                if (b0 & 0x80) {
-                    DLOG("-> %.400s\n", frag.c_str());
-                    platform::post([c, text = std::move(frag)] {
-                        auto it = gBrowser.conns.find(c->connId);
-                        if (it != gBrowser.conns.end()) it->second->handle(text);
-                    });
-                    frag.clear();
-                }
-                break;
-            case 8: c->close(); break;
-            case 9: c->sendFrame(0xA, payload); break;
-            default: break;
-            }
-        }
+        ws::parse(buf, frag, [&](int op, std::string payload) {
+            if (op == 1) {
+                DLOG("-> %.400s\n", payload.c_str());
+                platform::post([c, text = std::move(payload)] {
+                    auto it = gBrowser.conns.find(c->connId);
+                    if (it != gBrowser.conns.end()) it->second->handle(text);
+                });
+            } else if (op == 8) c->close();
+            else if (op == 9) c->sendFrame(0xA, payload);
+        });
         if (c->closed || !readMore()) break;
     }
     c->close();

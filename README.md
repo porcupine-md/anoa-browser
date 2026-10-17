@@ -38,6 +38,7 @@ Prints `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>` (same l
 | `--remote-allow-origins=a,b\|*` | allow WebSocket connections that send an `Origin` header |
 | `--user-data-dir=PATH` | separate persistent profile |
 | `--headless` (also `--headless=new`) | no visible window, no Dock icon, never steals focus |
+| `--auth-token=<secret\|auto>` | require `Authorization: Bearer <secret>` (or `?token=`) on `/json`, WebSocket and MCP; `auto` generates and prints one |
 
 `ANOA_DEBUG=1` logs CDP traffic to stderr (macOS/Linux).
 
@@ -57,6 +58,8 @@ src/cdp.cpp                   CDP dispatcher, targets/sessions, cookies, IO
 src/tab.cpp                   frames, execution contexts, lifecycle events
 src/js.hpp                    in-page runtime (RemoteObjects, DOM helpers, hooks)
 src/server.cpp                HTTP + WebSocket endpoint (POSIX)
+src/ws.hpp                    WebSocket framing shared by server and client
+src/agent/transport.*         how agent commands reach a browser: WebSocket (CLI) or in-process (MCP)
 src/platform/mac.mm           AppKit + WKWebView
 src/platform/gtk.cpp          GTK3 + WebKitGTK
 src/platform/win.cpp          Win32 + WebView2
@@ -92,7 +95,7 @@ scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods rep
 ## Test
 
 ```sh
-cd test && npm install && node smoke.mjs && node playwright.mjs   # ANOA_BIN=/path/to/anoa-engine to override
+cd test && npm install && node transport.mjs && node smoke.mjs && node playwright.mjs   # ANOA_BIN=... to override; ANOA_HEADLESS=1 for headless
 
 # Linux under Xvfb (from the repo root)
 docker build -f test/linux.Dockerfile -t anoa-linux . && docker run --rm anoa-linux

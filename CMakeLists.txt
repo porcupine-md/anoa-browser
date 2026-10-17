@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp)
+set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp)
 
 if(APPLE)
   enable_language(OBJCXX)

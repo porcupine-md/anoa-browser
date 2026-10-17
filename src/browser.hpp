@@ -157,6 +157,7 @@ public:
     std::set<std::string> allowOrigins;
     int port = -1;   // -1 = CDP disabled
     bool headless = false;
+    std::string authToken;   // --auth-token; empty = no auth
 
     int nextCtx() { return ++ctxSeq; }
     Tab* tab(const std::string& id);
