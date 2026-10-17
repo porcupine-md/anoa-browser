@@ -16,6 +16,7 @@ if(APPLE)
   add_executable(anoa-engine ${CORE} src/platform/mac.mm)
   set_source_files_properties(src/platform/mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   target_link_libraries(anoa-engine "-framework AppKit" "-framework WebKit")
+  target_link_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-Wl,-dead_strip -Wl,-x -Wl,-S>)
 
 elseif(UNIX)
   # Linux / BSD: GTK3 + WebKitGTK (4.1 = libsoup3; 4.0 as fallback for older distros)
@@ -28,6 +29,8 @@ elseif(UNIX)
   find_package(Threads REQUIRED)
   add_executable(anoa-engine ${CORE} src/platform/gtk.cpp)
   target_link_libraries(anoa-engine PkgConfig::WEBKIT PkgConfig::GTK Threads::Threads)
+  target_link_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-s -Wl,--gc-sections>)
+  target_compile_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
 
 elseif(WIN32)
   # Windows: WebView2 is Chromium, so CDP is native; the binary only hosts the window and
