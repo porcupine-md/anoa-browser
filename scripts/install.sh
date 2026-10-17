@@ -17,7 +17,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$(uname -s)-$(uname -m)" in
-  Darwin-*) ASSET="anoa-engine-macos-universal" ;;
+  Darwin-arm64) ASSET="anoa-engine-macos-arm64" ;;
+  Darwin-x86_64) ASSET="anoa-engine-macos-x86_64" ;;
   Linux-x86_64) ASSET="anoa-engine-linux-x86_64" ;;
   Linux-aarch64|Linux-arm64) ASSET="anoa-engine-linux-aarch64" ;;
   *) echo "anoa-engine: no build for $(uname -s) $(uname -m)" >&2; exit 1 ;;

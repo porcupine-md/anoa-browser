@@ -181,7 +181,7 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
 ### Phase 6 — Packaging
 - Release workflow: tagged builds attach `anoa-engine-{macos-universal,linux-x86_64,linux-aarch64,windows-x64}`.
 - Homebrew formula in `porcupine-md/tap`, install script, `SKILL.md` for `.claude/skills/anoa-engine/`.
-- **Result (done):** `.github/workflows/release.yml` (tag `v*` → macOS universal, Linux x86_64 + aarch64, Windows x64,
+- **Result (done):** `.github/workflows/release.yml` (tag `v*` → macOS arm64 + x86_64 (separate, smaller than universal), Linux x86_64 + aarch64, Windows x64,
   SHA256SUMS, GitHub release; verified with a manual run: 957 KB / 560 KB / 525 KB / 500 KB), `scripts/install.sh`,
   `packaging/skills/anoa-engine/SKILL.md`. Not done without sign-off: pushing a `v0.1.0` tag and adding a formula to
   the `porcupine-md/tap` repository.

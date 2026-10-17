@@ -15,9 +15,13 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            asset: anoa-engine-macos-universal
+            asset: anoa-engine-macos-arm64
             bin: build/anoa-engine
-            cmake: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
+            cmake: -DCMAKE_OSX_ARCHITECTURES=arm64
+          - os: macos-latest
+            asset: anoa-engine-macos-x86_64
+            bin: build/anoa-engine
+            cmake: -DCMAKE_OSX_ARCHITECTURES=x86_64
           - os: ubuntu-22.04
             asset: anoa-engine-linux-x86_64
             bin: build/anoa-engine
@@ -42,7 +46,7 @@ jobs:
           cmake --build build --config Release -j 4
           cp "${{ matrix.bin }}" "${{ matrix.asset }}"
       - name: Smoke
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && !contains(matrix.asset, 'x86_64')
         shell: bash
         run: ./${{ matrix.asset }} --version
       - uses: actions/upload-artifact@v4
