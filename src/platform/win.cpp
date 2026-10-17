@@ -373,12 +373,30 @@ std::string upstreamGet(const std::string& path) {
     sock_t fd = netConnect("127.0.0.1", gInternalPort);
     if (fd == kBadSock) return "";
     netSendAll(fd, "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    // Chromium's DevTools server may keep the connection open: stop at Content-Length, never wait forever.
     std::string all;
     char buf[65536];
-    for (int n; (n = (int)::recv(fd, buf, sizeof buf, 0)) > 0;) all.append(buf, n);
+    size_t want = std::string::npos;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (;;) {
+        auto at = all.find("\r\n\r\n");
+        if (at != std::string::npos && want == std::string::npos) {
+            std::string head = all.substr(0, at);
+            for (auto& ch : head) ch = (char)tolower(ch);
+            auto cl = head.find("content-length:");
+            want = cl == std::string::npos ? std::string::npos - 1 : at + 4 + strtoul(head.c_str() + cl + 15, nullptr, 10);
+        }
+        if (want != std::string::npos && want != std::string::npos - 1 && all.size() >= want) break;
+        int left = (int)std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        pollfd p{fd, POLLIN, 0};
+        if (left <= 0 || netPoll(&p, 1, left) <= 0) break;
+        int n = (int)::recv(fd, buf, sizeof buf, 0);
+        if (n <= 0) break;
+        all.append(buf, n);
+    }
     netClose(fd);
     auto at = all.find("\r\n\r\n");
-    return at == std::string::npos ? "" : all.substr(at + 4);
+    return at == std::string::npos ? "" : all.substr(at + 4, want != std::string::npos && want != std::string::npos - 1 ? want - at - 4 : std::string::npos);
 }
 
 json targetList(const std::string& host) {
