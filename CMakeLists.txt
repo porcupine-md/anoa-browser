@@ -33,8 +33,9 @@ elseif(UNIX)
   target_compile_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
 
 elseif(WIN32)
-  # Windows: WebView2 is Chromium, so CDP is native; the binary only hosts the window and
-  # exposes WebView2's own DevTools endpoint. Static CRT + static WebView2 loader = one .exe.
+  # Windows: WebView2 is Chromium, so CDP is native; the engine serves its endpoint in front of WebView2's
+  # (tab registry, Target.createTarget, /mcp) and shares the agent CLI and MCP code. Console subsystem so the
+  # CLI prints; static CRT + static WebView2 loader = one .exe.
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   set(WV2_VERSION 1.0.2903.40)
   set(WV2_DIR ${CMAKE_BINARY_DIR}/webview2)
@@ -50,8 +51,10 @@ elseif(WIN32)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64")
     set(WV2_ARCH arm64)
   endif()
-  add_executable(anoa-engine WIN32 src/platform/win.cpp)
+  add_executable(anoa-engine src/main.cpp src/cdp.cpp src/tab.cpp src/agent/transport.cpp src/agent/cli.cpp src/agent/help.cpp
+                 src/mcp/tools.cpp src/mcp/server.cpp src/platform/win.cpp)
   target_include_directories(anoa-engine PRIVATE ${WV2_DIR}/build/native/include)
-  target_link_libraries(anoa-engine ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib shlwapi version)
-  target_compile_definitions(anoa-engine PRIVATE UNICODE _UNICODE NOMINMAX)
+  target_link_libraries(anoa-engine ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32)
+  target_compile_definitions(anoa-engine PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(anoa-engine PRIVATE /utf-8 /bigobj)
 endif()

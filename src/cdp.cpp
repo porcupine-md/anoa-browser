@@ -157,7 +157,11 @@ std::string Browser::downloadPath(const std::string& suggested) {
     for (auto& ch : name) if (ch == '/' || ch == '\\') ch = '_';
     if (name.empty() || name == "." || name == "..") name = "download";
     std::string dir = downloadDir;
-    if (dir.empty()) { const char* home = getenv("HOME"); dir = std::string(home ? home : ".") + "/Downloads"; }
+    if (dir.empty()) {
+        const char* home = getenv("HOME");
+        if (!home) home = getenv("USERPROFILE");
+        dir = std::string(home ? home : ".") + "/Downloads";
+    }
     auto exists = [](const std::string& p) { std::ifstream f(p); return f.good(); };
     std::string base = name, ext;
     if (auto dot = name.rfind('.'); dot != std::string::npos && dot > 0) { base = name.substr(0, dot); ext = name.substr(dot); }

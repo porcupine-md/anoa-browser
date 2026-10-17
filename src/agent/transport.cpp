@@ -2,15 +2,11 @@
 
 #include "transport.hpp"
 
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <future>
 
 #include "../browser.hpp"
+#include "../net.hpp"
 #include "../ws.hpp"
 
 using Clock = std::chrono::steady_clock;
@@ -19,51 +15,40 @@ static int msLeft(Clock::time_point deadline) {
     return (int)std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count());
 }
 
-// ---------------- WebSocketTransport ----------------
+// ---------------- WsClient ----------------
 
-WebSocketTransport::~WebSocketTransport() {
-    if (fd_ >= 0) ::close(fd_);
+WsClient::~WsClient() { close(); }
+
+void WsClient::close() {
+    if (fd_ >= 0) { netClose((sock_t)fd_); fd_ = -1; }
+    closed_ = true;
 }
 
-bool WebSocketTransport::connect(const std::string& host, int port, const std::string& token, std::string* why, Error* kind) {
+bool WsClient::connect(const std::string& host, int port, const std::string& path, const std::string& token, std::string* why, Error* kind) {
     auto fail = [&](Error k, const std::string& m) {
         if (why) *why = m;
         if (kind) *kind = k;
-        if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        close();
         return false;
     };
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res)
-        return fail(Error::Refused, "cannot resolve " + host);
-    for (addrinfo* a = res; a; a = a->ai_next) {
-        fd_ = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (fd_ < 0) continue;
-        if (::connect(fd_, a->ai_addr, a->ai_addrlen) == 0) break;
-        ::close(fd_);
-        fd_ = -1;
-    }
-    freeaddrinfo(res);
-    if (fd_ < 0) return fail(Error::Refused, "no browser is listening on " + host + ":" + std::to_string(port));
-#ifdef SO_NOSIGPIPE
-    int one = 1;
-    setsockopt(fd_, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
-
+    sock_t fd = netConnect(host, port);
+    if (fd == kBadSock) return fail(Error::Refused, "no browser is listening on " + host + ":" + std::to_string(port));
+    fd_ = (long long)fd;
+    closed_ = false;
     std::string key = base64(newId().substr(0, 16));
-    std::string req = "GET /devtools/browser HTTP/1.1\r\nHost: " + host + ":" + std::to_string(port) +
+    std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + ":" + std::to_string(port) +
                       "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n";
     if (!token.empty()) req += "Authorization: Bearer " + token + "\r\n";
     req += "\r\n";
-    if (::send(fd_, req.data(), req.size(), 0) != (ssize_t)req.size()) return fail(Error::Protocol, "handshake write failed");
+    if (!netSendAll(fd, req)) return fail(Error::Protocol, "handshake write failed");
 
     auto deadline = Clock::now() + std::chrono::seconds(10);
     size_t end;
     char tmp[16384];
     while ((end = buf_.find("\r\n\r\n")) == std::string::npos) {
-        pollfd p{fd_, POLLIN, 0};
-        if (poll(&p, 1, msLeft(deadline)) <= 0) return fail(Error::Protocol, "handshake timed out");
-        ssize_t n = ::recv(fd_, tmp, sizeof tmp, 0);
+        pollfd p{fd, POLLIN, 0};
+        if (netPoll(&p, 1, msLeft(deadline)) <= 0) return fail(Error::Protocol, "handshake timed out");
+        int n = (int)::recv(fd, tmp, sizeof tmp, 0);
         if (n <= 0) return fail(Error::Protocol, "connection closed during handshake");
         buf_.append(tmp, n);
     }
@@ -75,39 +60,60 @@ bool WebSocketTransport::connect(const std::string& host, int port, const std::s
     return true;
 }
 
-bool WebSocketTransport::readMessage(json& out, int timeoutMs) {
+bool WsClient::send(const std::string& text) {
+    if (fd_ < 0) return false;
+    std::lock_guard<std::mutex> lk(wmu_);
+    return netSendAll((sock_t)fd_, ws::frame(0x1, text, true));
+}
+
+bool WsClient::recv(std::string& out, int timeoutMs) {
     auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     char tmp[65536];
     for (;;) {
-        bool closed = false;
-        ws::parse(buf_, frag_, [&](int op, std::string payload) {
-            if (op == 1) {
-                auto m = json::parse(payload, nullptr, false);
-                if (m.is_object()) pending_.push_back(std::move(m));
-            } else if (op == 8) closed = true;
-            else if (op == 9) { auto f = ws::frame(0xA, payload, true); ::send(fd_, f.data(), f.size(), 0); }
-        });
         if (!pending_.empty()) { out = std::move(pending_.front()); pending_.pop_front(); return true; }
-        if (closed) return false;
-        pollfd p{fd_, POLLIN, 0};
-        if (poll(&p, 1, msLeft(deadline)) <= 0) return false;
-        ssize_t n = ::recv(fd_, tmp, sizeof tmp, 0);
-        if (n <= 0) return false;
+        if (fd_ < 0) return false;
+        bool gotClose = false;
+        ws::parse(buf_, frag_, [&](int op, std::string payload) {
+            if (op == 1) pending_.push_back(std::move(payload));
+            else if (op == 8) gotClose = true;
+            else if (op == 9) { std::lock_guard<std::mutex> lk(wmu_); netSendAll((sock_t)fd_, ws::frame(0xA, payload, true)); }
+        });
+        if (!pending_.empty()) continue;
+        if (gotClose) { close(); return false; }
+        pollfd p{(sock_t)fd_, POLLIN, 0};
+        int left = msLeft(deadline);
+        if (netPoll(&p, 1, left) <= 0) return false;
+        int n = (int)::recv((sock_t)fd_, tmp, sizeof tmp, 0);
+        if (n <= 0) { close(); return false; }
         buf_.append(tmp, n);
     }
 }
 
+// ---------------- WebSocketTransport ----------------
+
+bool WebSocketTransport::connect(const std::string& host, int port, const std::string& token, std::string* why, Error* kind) {
+    return ws_.connect(host, port, "/devtools/browser", token, why, kind);
+}
+
+bool WebSocketTransport::readMessage(json& out, int timeoutMs) {
+    auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    std::string text;
+    while (ws_.recv(text, msLeft(deadline))) {
+        out = json::parse(text, nullptr, false);
+        if (out.is_object()) return true;
+    }
+    return false;
+}
+
 Result WebSocketTransport::call(const std::string& method, const json& params, const std::string& sessionId, int timeoutMs) {
-    if (fd_ < 0) return Result::Err("not connected");
     int id = ++seq_;
     json m = {{"id", id}, {"method", method}, {"params", params}};
     if (!sessionId.empty()) m["sessionId"] = sessionId;
-    auto f = ws::frame(0x1, m.dump(), true);
-    if (::send(fd_, f.data(), f.size(), 0) != (ssize_t)f.size()) return Result::Err("connection lost");
+    if (!ws_.send(m.dump())) return Result::Err("connection lost");
     auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     for (;;) {
         json msg;
-        if (!readMessage(msg, msLeft(deadline))) return Result::Err(Clock::now() >= deadline ? method + " timed out" : "connection lost");
+        if (!readMessage(msg, msLeft(deadline))) return Result::Err(ws_.closed() ? "connection lost" : method + " timed out");
         if (msg.contains("id") && msg["id"] == id) {
             if (msg.contains("error")) return Result::Err(msg["error"].value("message", "error"), msg["error"].value("code", -32000));
             return Result::Ok(msg.value("result", json::object()));

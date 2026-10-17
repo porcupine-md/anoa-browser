@@ -5,11 +5,6 @@
 
 #include "cli.hpp"
 
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <climits>
 #include <cstdlib>
@@ -21,6 +16,7 @@
 #include <thread>
 
 #include "../common.hpp"
+#include "../net.hpp"
 #include "agent_script.hpp"
 #include "transport.hpp"
 
@@ -225,9 +221,14 @@ int cmdUpload(Session& s, Args a, bool json_) {
     a.erase(a.begin());
     json files = json::array();
     for (auto& p : a) {
-        char buf[PATH_MAX];
         std::ifstream f(p);
+#ifdef _WIN32
+        char buf[_MAX_PATH];
+        if (!f || !_fullpath(buf, p.c_str(), sizeof buf)) return fail("no such file: " + p);
+#else
+        char buf[PATH_MAX];
         if (!f || !realpath(p.c_str(), buf)) return fail("no such file: " + p);
+#endif
         files.push_back(std::string(buf));
     }
     auto h = s.evaluateHandle("__anoa.resolve(" + jsString(target) + ")");
@@ -772,18 +773,10 @@ int cmdDownloads(Session& s, bool json_) {
 }
 
 bool portOpen(const std::string& host, int port) {
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return false;
-    bool open = false;
-    for (addrinfo* a = res; a && !open; a = a->ai_next) {
-        int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (fd < 0) continue;
-        open = ::connect(fd, a->ai_addr, a->ai_addrlen) == 0;
-        ::close(fd);
-    }
-    freeaddrinfo(res);
-    return open;
+    sock_t fd = netConnect(host, port);
+    if (fd == kBadSock) return false;
+    netClose(fd);
+    return true;
 }
 
 int dispatchVerb(Session& s, const std::string& verb, Args a, bool json_);

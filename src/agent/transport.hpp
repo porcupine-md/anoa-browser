@@ -26,10 +26,29 @@ public:
     virtual json nextEvent(int timeoutMs) = 0;
 };
 
-class WebSocketTransport : public AgentTransport {
+/// A plain WebSocket client: text messages in and out (POSIX and Winsock).
+class WsClient {
 public:
     enum class Error { None, Refused, Unauthorized, Protocol };
-    ~WebSocketTransport() override;
+    ~WsClient();
+    bool connect(const std::string& host, int port, const std::string& path, const std::string& token, std::string* why, Error* kind = nullptr);
+    bool send(const std::string& text);   // thread-safe
+    /// Next text message within `timeoutMs`; false on timeout or close (see closed()).
+    bool recv(std::string& out, int timeoutMs);
+    bool closed() const { return closed_; }
+    void close();
+
+private:
+    long long fd_ = -1;
+    bool closed_ = false;
+    std::string buf_, frag_;
+    std::deque<std::string> pending_;
+    std::mutex wmu_;
+};
+
+class WebSocketTransport : public AgentTransport {
+public:
+    using Error = WsClient::Error;
     /// Connects to ws://host:port/devtools/browser. On failure returns false with `why` and `kind` set.
     bool connect(const std::string& host, int port, const std::string& token, std::string* why, Error* kind = nullptr);
     Result call(const std::string& method, const json& params, const std::string& sessionId, int timeoutMs) override;
@@ -37,10 +56,8 @@ public:
 
 private:
     bool readMessage(json& out, int timeoutMs);
-    int fd_ = -1;
+    WsClient ws_;
     int seq_ = 0;
-    std::string buf_, frag_;
-    std::deque<json> pending_;   // parsed messages not handed out yet
     std::deque<json> events_;
 };
 
