@@ -435,6 +435,30 @@ void activate(const std::string& id) {
 
 // ---------------- CDP proxy ----------------
 
+/// Overrides that must outlive the client that set them (an agent command is a process per call, and Chromium
+/// clears a session's overrides when it detaches). They go through the tab's own host session instead.
+bool persistent(const std::string& m) {
+    return m == "Emulation.setDeviceMetricsOverride" || m == "Emulation.clearDeviceMetricsOverride" || m == "Emulation.setEmulatedMedia" ||
+           m == "Emulation.setGeolocationOverride" || m == "Emulation.clearGeolocationOverride" || m == "Emulation.setUserAgentOverride" ||
+           m == "Network.emulateNetworkConditions" || m == "Network.setExtraHTTPHeaders" || m == "Emulation.setTouchEmulationEnabled";
+}
+
+/// CallDevToolsProtocolMethod on the tab's WebView2: a session that lives as long as the tab. Null when not ours.
+json hostCall(const std::string& targetId, const std::string& method, const json& params) {
+    return uiAwait<json>([targetId, method, params](std::function<void(json)> done) {
+        WinTab* t = tabByTarget(targetId);
+        if (!t || !t->wv) return done(nullptr);
+        if (method == "Network.emulateNetworkConditions" || method == "Network.setExtraHTTPHeaders")
+            t->wv->CallDevToolsProtocolMethod(L"Network.enable", L"{}", nullptr);
+        t->wv->CallDevToolsProtocolMethod(widen(method).c_str(), widen(params.dump()).c_str(),
+            Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([done](HRESULT hr, LPCWSTR result) -> HRESULT {
+                auto j = json::parse(narrow(result), nullptr, false);
+                done(SUCCEEDED(hr) ? (j.is_object() ? j : json::object()) : json{{"__error", j.is_object() ? j.value("message", "failed") : narrow(result)}});
+                return S_OK;
+            }).Get());
+    }, nullptr);
+}
+
 /// One client connection relayed to WebView2's endpoint, with the engine-owned methods answered here.
 void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstreamPath, bool browserLevel) {
     WsClient up;
@@ -442,6 +466,9 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
     if (!up.connect("127.0.0.1", gInternalPort, upstreamPath, "", &why)) { netClose(c->fd); return; }
     std::mutex pmu;
     std::map<std::string, std::string> pending;   // request id -> method whose reply gets annotated
+    std::map<std::string, std::string> attachFor; // Target.attachToTarget request id -> targetId
+    std::map<std::string, std::string> sessTarget; // sessionId -> targetId
+    std::string pageTarget = browserLevel ? "" : upstreamPath.substr(upstreamPath.rfind('/') + 1);
 
     std::thread upstream([&] {
         std::string text;
@@ -457,9 +484,21 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
                         auto it = pending.find(m["id"].dump());
                         if (it != pending.end()) { method = it->second; pending.erase(it); }
                     }
+                    {
+                        std::lock_guard<std::mutex> lk(pmu);
+                        auto it = attachFor.find(m["id"].dump());
+                        if (it != attachFor.end()) {
+                            if (m.contains("result")) sessTarget[m["result"].value("sessionId", "")] = it->second;
+                            attachFor.erase(it);
+                        }
+                    }
                     if (method == "Target.getTargets" && m.contains("result")) { for (auto& ti : m["result"]["targetInfos"]) annotate(ti); changed = true; }
                     if (method == "Target.getTargetInfo" && m.contains("result")) { annotate(m["result"]["targetInfo"]); changed = true; }
                 } else if (m.contains("params") && m["params"].is_object() && m["params"].contains("targetInfo")) {
+                    if (m.value("method", "") == "Target.attachedToTarget") {
+                        std::lock_guard<std::mutex> lk(pmu);
+                        sessTarget[m["params"].value("sessionId", "")] = m["params"]["targetInfo"].value("targetId", "");
+                    }
                     annotate(m["params"]["targetInfo"]);
                     changed = true;
                 }
@@ -510,6 +549,15 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
             }
             if (method == "Target.closeTarget" && closeTargetBlocking(p.value("targetId", ""))) return reply({{"success", true}});
             if (method == "Target.activateTarget") activate(p.value("targetId", ""));
+            if (method == "Target.attachToTarget") { std::lock_guard<std::mutex> lk(pmu); attachFor[m["id"].dump()] = p.value("targetId", ""); }
+            if (persistent(method)) {
+                std::string target = pageTarget;
+                if (m.contains("sessionId")) { std::lock_guard<std::mutex> lk(pmu); target = sessTarget[m["sessionId"].get<std::string>()]; }
+                if (!target.empty()) {
+                    json r = hostCall(target, method, p);
+                    if (r.is_object()) return r.contains("__error") ? replyError(r["__error"].get<std::string>()) : reply(r);
+                }
+            }
             if (method == "Anoa.getDownloads") {
                 json list = json::array();
                 std::lock_guard<std::mutex> lk(gMu);
