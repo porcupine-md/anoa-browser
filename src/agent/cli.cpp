@@ -331,7 +331,7 @@ int cmdOpen(Session& s, Args a, bool json_) {
     std::string e;
     while (elapsedMs(start) < 15000) {
         if (s.evaluate("document.readyState", &e) == "complete") break;
-        sleepMs(100);
+        sleepMs(20);
     }
     auto info = s.evaluate("__anoa.info()", &e);
     if (json_) printJson(info);
