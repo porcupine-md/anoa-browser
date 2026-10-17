@@ -440,6 +440,22 @@ public:
         gtk_main_do_event(ev);
         gdk_event_free(ev);
     }
+    bool wheel(double x, double y, double dx, double dy) override {
+        GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(view));
+        if (!gw) return false;
+        GdkEvent* ev = gdk_event_new(GDK_SCROLL);
+        ev->scroll.window = GDK_WINDOW(g_object_ref(gw));
+        ev->scroll.x = x; ev->scroll.y = y;
+        ev->scroll.direction = GDK_SCROLL_SMOOTH;
+        // WebKitGTK turns a smooth step into 40px (Scrollbar::pixelsPerLineStep) times its GTK multiplier of 2.15,
+        // so dividing by 86 lands as dx/dy CSS px, as Chrome's mouseWheel does.
+        ev->scroll.delta_x = dx / 86.0; ev->scroll.delta_y = dy / 86.0;
+        ev->scroll.time = GDK_CURRENT_TIME;
+        gdk_event_set_device(ev, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(gw))));
+        gtk_main_do_event(ev);
+        gdk_event_free(ev);
+        return true;
+    }
     void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text,
              const std::string& unmodified, int mods, bool repeat) override {
         static const std::map<std::string, guint> special = {

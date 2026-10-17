@@ -2,6 +2,7 @@
 //
 // Platform-independent page target logic: frames, execution contexts, lifecycle events.
 
+#include "agent/agent_script.hpp"
 #include "browser.hpp"
 #include "js.hpp"
 
@@ -59,6 +60,8 @@ int Tab::ensureWorld(const std::string& name) {
 std::vector<std::pair<std::string, int>> Tab::allScripts() {
     std::vector<std::pair<std::string, int>> v{{std::string(kRuntimeJS) + kPageHooksJS, 0}};
     if (!emulation.empty()) v.push_back({emulationJS(emulation.dump()), 0});
+    // The agent helper from the first byte, so `console`/`errors`/`network` cover the page's own load.
+    v.push_back({kAgentScript, 0});
     for (auto& b : bindings) v.push_back({bindingJS(b.name, worldNames[b.world]), b.world});
     for (auto& s : scripts) v.push_back({s.source, s.world});
     return v;

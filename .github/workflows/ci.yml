@@ -76,6 +76,7 @@ jobs:
           npx vitest run
           node mcp_stdio.mjs
           node phase3.mjs
+          node sweep.mjs
           node smoke.mjs
           node playwright.mjs
           ANOA_HEADLESS=1 node smoke.mjs
@@ -95,6 +96,7 @@ jobs:
           npx vitest run
           node mcp_stdio.mjs
           node phase3.mjs
+          node sweep.mjs
           ANOA_HEADLESS=1 node smoke.mjs
           ANOA_HEADLESS=1 node playwright.mjs
           xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'

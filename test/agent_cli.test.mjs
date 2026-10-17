@@ -915,21 +915,24 @@ describe('Agent CLI (Suite 8)', () => {
     anoa('wait', '--load', '--timeout', '10000');
 
     const dark = () => anoa('eval', "matchMedia('(prefers-color-scheme: dark)').matches").out;
-    assert.equal(dark(), 'false', 'page should start light');
+    // Emulate the opposite of whatever the OS gives the page, so a dark-mode desktop can't pass or fail it.
+    const base = dark();
+    const flip = base === 'true' ? 'false' : 'true';
+    const scheme = (v) => (v === 'true' ? 'dark' : 'light');
 
-    const applied = anoa('set', 'media', 'dark');
+    const applied = anoa('set', 'media', scheme(flip));
     assert.equal(applied.code, 0, applied.err);
 
     // The assertion the issue makes: a *different* process has to see it.
-    assert.equal(dark(), 'true', 'emulation did not survive the CLI process');
+    assert.equal(dark(), flip, 'emulation did not survive the CLI process');
 
     // And it survives a navigation, because the override belongs to the browser.
     anoa('open', 'example.com');
     anoa('wait', '--load', '--timeout', '10000');
-    assert.equal(dark(), 'true', 'emulation did not survive a navigation');
+    assert.equal(dark(), flip, 'emulation did not survive a navigation');
 
-    anoa('set', 'media', 'light');
-    assert.equal(dark(), 'false', 'setting it back did not take');
+    anoa('set', 'media', scheme(base));
+    assert.equal(dark(), base, 'setting it back did not take');
   });
 
   // AGENT-43: the same bug on a command nobody reported, and a worse one to
@@ -957,12 +960,14 @@ describe('Agent CLI (Suite 8)', () => {
     const made = anoa('tab', 'new', 'example.com', '--name', 'themed');
     assert.equal(made.code, 0, made.err);
 
-    anoa('--tab', 'themed', 'set', 'media', 'dark');
-
     const darkIn = (tab) => anoa('--tab', tab, 'eval',
                                  "matchMedia('(prefers-color-scheme: dark)').matches").out;
-    assert.equal(darkIn('themed'), 'true', 'the tab it was set on lost it');
-    assert.equal(darkIn('t1'), 'false', 'the override leaked into another tab');
+    const base = darkIn('t1');
+    const flip = base === 'true' ? 'false' : 'true';
+    anoa('--tab', 'themed', 'set', 'media', flip === 'true' ? 'dark' : 'light');
+
+    assert.equal(darkIn('themed'), flip, 'the tab it was set on lost it');
+    assert.equal(darkIn('t1'), base, 'the override leaked into another tab');
 
     anoa('--tab', 'themed', 'tab', 'close');
   });

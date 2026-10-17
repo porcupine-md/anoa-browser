@@ -3,6 +3,7 @@
 // Platform-independent browser model + CDP state. Everything here runs on the UI thread.
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
@@ -87,6 +88,8 @@ public:
     virtual void mouse(const std::string& type, double x, double y, const std::string& button, int buttons, int clicks, int mods) = 0;
     virtual void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text,
                      const std::string& unmodified, int mods, bool repeat) = 0;
+    /// A native wheel event at (x, y). False when the platform has none, and the caller scrolls instead.
+    virtual bool wheel(double x, double y, double dx, double dy) { return false; }
     /// Callback once the page has processed previously sent input.
     virtual void flushInput(std::function<void()> cb) = 0;
     virtual void setViewport(double w, double h) = 0;
@@ -167,6 +170,8 @@ struct Conn {
 class Browser {
 public:
     std::string id = newId();
+    /// browser_close from an MCP server inside this process: quit once its reply is on the wire, not before.
+    std::atomic<bool> closeAfterReply{false};
     std::vector<std::unique_ptr<Tab>> tabs;
     std::map<int, std::unique_ptr<Conn>> conns;
     std::unique_ptr<BrowserContext> defaultCtx = std::make_unique<BrowserContext>();

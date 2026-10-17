@@ -4,6 +4,7 @@
 
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <objc/message.h>
 
 #include <map>
 
@@ -24,8 +25,10 @@ static std::string str(NSString* s) { return s ? std::string(s.UTF8String) : std
 
 /// Headless windows are borderless (so they can live off-screen) but must still take key status.
 @interface AnoaWindow : NSWindow
+@property BOOL forceKey;
 @end
 @implementation AnoaWindow
+- (BOOL)isKeyWindow { return _forceKey || [super isKeyWindow]; }
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
@@ -74,6 +77,9 @@ public:
         window = [[AnoaWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800 + kToolbar) styleMask:style backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.acceptsMouseMovedEvents = YES;
+        // WebKit ignores mouse moves in an inactive window. A headless window is never really key, so it says it
+        // is from the start, before the web view reads its activity state (WebKit's own tests do the same).
+        ((AnoaWindow*)window).forceKey = gBrowser.headless;
         window.title = @"New Tab";
         del = [AnoaDelegate new];
         del->tab = this;
@@ -248,7 +254,28 @@ public:
         bool down = et == NSEventTypeLeftMouseDown || et == NSEventTypeRightMouseDown || et == NSEventTypeLeftMouseDragged;
         NSEvent* ev = [NSEvent mouseEventWithType:et location:pt modifierFlags:flags(mods) timestamp:NSProcessInfo.processInfo.systemUptime
                                      windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:MAX(1, clicks) pressure:down ? 1 : 0];
-        if (ev) [window sendEvent:ev];
+        if (!ev) return;
+        if (et == NSEventTypeMouseMoved) {
+            // A plain move never reaches the view through sendEvent: (WKWebView takes moves from its tracking area).
+            static SEL move = NSSelectorFromString(@"_simulateMouseMove:");
+            if ([webView respondsToSelector:move]) ((void (*)(::id, SEL, NSEvent*))objc_msgSend)(webView, move, ev);
+            return;
+        }
+        [window sendEvent:ev];
+    }
+    bool wheel(double x, double y, double dx, double dy) override {
+        focus();
+        NSPoint win = [webView convertPoint:NSMakePoint(x, webView.isFlipped ? y : webView.bounds.size.height - y) toView:nil];
+        CGEventRef cg = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2, (int32_t)llround(-dy), (int32_t)llround(-dx));
+        if (!cg) return false;
+        // An NSEvent made from a CGEvent belongs to no window, so its locationInWindow is the CG point read in
+        // AppKit's bottom-left space. Place it so that reading gives the point in our window.
+        CGEventSetLocation(cg, CGPointMake(win.x, NSMaxY(NSScreen.screens.firstObject.frame) - win.y));
+        NSEvent* ev = [NSEvent eventWithCGEvent:cg];
+        CFRelease(cg);
+        if (!ev) return false;
+        [webView scrollWheel:ev];
+        return true;
     }
     void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text0,
              const std::string& unmodified, int mods, bool repeat) override {
@@ -551,6 +578,9 @@ static void buildMenu() {
 namespace platform {
 
 void init() {
+    // Tab reaches buttons and links as it does in Chrome, whatever the user's Keyboard Navigation setting;
+    // registered defaults sit under the user's, and only for this process.
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"AppleKeyboardUIMode" : @2, @"WebKitTabToLinksPreferenceKey" : @YES}];
     [NSApplication sharedApplication];
     NSApp.activationPolicy = gBrowser.headless ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
     if (gBrowser.headless) kToolbar = 0;

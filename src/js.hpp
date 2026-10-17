@@ -263,6 +263,14 @@ inline std::string emulationJS(const std::string& state) {
       g.watchPosition = (ok, err, o) => st.geo ? (setTimeout(() => ok(pos()), 0), 1) : wp(ok, err, o);
     }
   }
+  if (E.dpr) {
+    if (!('dprOrig' in st)) st.dprOrig = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') || null;
+    try { Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => st.dpr }); } catch (e) {}
+  } else if ('dprOrig' in st) {
+    try { if (st.dprOrig) Object.defineProperty(window, 'devicePixelRatio', st.dprOrig); else delete window.devicePixelRatio; } catch (e) {}
+    delete st.dprOrig;
+  }
+  st.dpr = E.dpr || null;
   const was = !!st.offline;
   st.offline = !!E.offline; st.scheme = E.scheme || null; st.geo = E.geo || null;
   if (was !== st.offline) dispatchEvent(new Event(st.offline ? 'offline' : 'online'));

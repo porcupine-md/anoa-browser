@@ -26,6 +26,7 @@
 #include "WebView2.h"
 #include "WebView2EnvironmentOptions.h"
 
+#include "../agent/agent_script.hpp"
 #include "../agent/transport.hpp"
 #include "../browser.hpp"
 #include "../js.hpp"
@@ -323,6 +324,9 @@ void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, 
     if (!c) return done("");
     t->ctl = c;
     t->ctl->get_CoreWebView2(&t->wv);
+    // The agent helper from the first byte, so `console`/`errors`/`network` cover the page's own load (as on
+    // macOS and Linux, where Tab::allScripts carries it).
+    t->wv->AddScriptToExecuteOnDocumentCreated(widen(kAgentScript).c_str(), nullptr);
     t->ctl->put_IsVisible(TRUE);
     layout(t);
     EventRegistrationToken tok;
@@ -722,7 +726,7 @@ std::string mcpWin(const std::string& body, int* status) {
         auto t = std::make_unique<WebSocketTransport>();
         if (!t->connect("127.0.0.1", gPort, gBrowser.authToken, why)) return nullptr;
         return t;
-    }, "127.0.0.1", gPort);
+    }, "127.0.0.1", gPort, true);
     return server.handle(body, status);
 }
 
@@ -795,6 +799,7 @@ void serve(sock_t fd) {
         int status = 200;
         std::string reply = mcpWin(buf.substr(0, len), &status);
         respond(*c, status, reply);
+        if (gBrowser.closeAfterReply) uiPost([] { PostQuitMessage(0); });
         return done();
     }
     std::string upgrade = h["upgrade"];

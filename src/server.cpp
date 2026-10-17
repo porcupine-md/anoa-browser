@@ -182,6 +182,7 @@ void serve(int fd) {
         std::string reply = mcpHttp(buf.substr(0, len), &status);
         respond(*c, status, reply);
         ::close(fd);
+        if (gBrowser.closeAfterReply) platform::post([] { platform::quit(); });
         return;
     }
 

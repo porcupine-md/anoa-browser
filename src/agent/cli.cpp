@@ -264,6 +264,20 @@ int cmdTab(Session& s, Args a, bool json_) {
         auto listed = s.call("Target.getTargets");
         for (auto& ti : listed.value.value("targetInfos", json::array()))
             if (ti.value("targetId", "") == targetId) tabId = ti.value("anoaTabId", "");
+        // Loaded before the id comes back, as `open` is: the next command on this tab (a snapshot, a cookie
+        // scoped to its page) must not meet the empty document the tab starts with.
+        if (!a.empty()) {
+            auto at = s.t->call("Target.attachToTarget", {{"targetId", targetId}, {"flatten", true}});
+            std::string sid = at.value.value("sessionId", "");
+            auto start = Clock::now();
+            while (at.ok && elapsedMs(start) < 15000) {
+                auto v = s.t->call("Runtime.evaluate", {{"expression", "location.href !== 'about:blank' && document.readyState === 'complete'"},
+                                                        {"returnByValue", true}}, sid, 5000);
+                if (v.ok && v.value["result"].value("value", false)) break;
+                sleepMs(20);
+            }
+            if (at.ok) s.t->call("Target.detachFromTarget", {{"sessionId", sid}});
+        }
         if (json_) {
             json o = {{"tab", tabId}, {"targetId", targetId}};
             if (!name.empty()) o["name"] = name;
@@ -468,7 +482,11 @@ int cmdWait(Session& s, Args a) {
 
     std::string probe, what, e;
     if (netIdleFlag) {
-        probe = "__anoa.netIdle(" + std::to_string(toInt(netIdleMs, 500)) + ")";
+        // Quiet since the later of the last request and this wait: a request the page makes just after the click
+        // that preceded the wait (a debounced search, a delayed fetch) still counts.
+        auto since = s.evaluate("Date.now()", &e);
+        int idleMs = toInt(netIdleMs, 500);
+        probe = "(__anoa.inflight === 0 && Date.now() - Math.max(__anoa.lastNet, " + text(since) + ") >= " + std::to_string(idleMs) + ")";
         what = "the network to go quiet for " + netIdleMs + "ms";
     } else if (load) {
         // An already-loaded page is watched for a transition first; otherwise `wait --load` right after
@@ -622,11 +640,20 @@ int cmdStorage(Session& s, Args a, bool json_) {
     return kOk;
 }
 
-struct DevicePreset { const char* name; int width, height; double scale; bool mobile; };
+// A preset is the user agent as well as the screen: sites pick their mobile layout from the UA. Desktop presets
+// clear the override back to the engine's own.
+constexpr const char* kIPhoneUA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+constexpr const char* kIPadUA =
+    "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+constexpr const char* kPixelUA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+struct DevicePreset { const char* name; int width, height; double scale; bool mobile; const char* ua; };
 const DevicePreset kDevices[] = {
-    {"iphone-se", 375, 667, 2.0, true}, {"iphone-14", 390, 844, 3.0, true}, {"iphone-14-pro-max", 430, 932, 3.0, true},
-    {"pixel-7", 412, 915, 2.625, true}, {"ipad", 810, 1080, 2.0, true}, {"ipad-pro", 1024, 1366, 2.0, true},
-    {"desktop", 1280, 720, 1.0, false}, {"desktop-hidpi", 1440, 900, 2.0, false},
+    {"iphone-se", 375, 667, 2.0, true, kIPhoneUA}, {"iphone-14", 390, 844, 3.0, true, kIPhoneUA},
+    {"iphone-14-pro-max", 430, 932, 3.0, true, kIPhoneUA}, {"pixel-7", 412, 915, 2.625, true, kPixelUA},
+    {"ipad", 810, 1080, 2.0, true, kIPadUA}, {"ipad-pro", 1024, 1366, 2.0, true, kIPadUA},
+    {"desktop", 1280, 720, 1.0, false, ""}, {"desktop-hidpi", 1440, 900, 2.0, false, ""},
 };
 
 std::string num(double d) { return text(json(d)); }
@@ -654,7 +681,12 @@ int cmdSet(Session& s, Args a) {
         }
         std::string want = a.front();
         for (auto& c : want) c = c == ' ' ? '-' : (char)tolower(c);
-        for (auto& d : kDevices) if (want == d.name) return applyViewport(s, d.width, d.height, d.scale, d.mobile);
+        for (auto& d : kDevices) {
+            if (want != d.name) continue;
+            auto ua = s.call("Emulation.setUserAgentOverride", {{"userAgent", d.ua}});
+            if (!ua.ok) return fail("user agent failed: " + ua.error);
+            return applyViewport(s, d.width, d.height, d.scale, d.mobile);
+        }
         return fail("no device preset '" + a.front() + "' — run `anoa-engine set device` for the list");
     }
     if (what == "geo") {
@@ -897,15 +929,16 @@ int runAgentCommand(std::vector<std::string> args) {
     std::string verb = args.front();
     args.erase(args.begin());
     bool json_ = takeFlag(args, "--json");
-    // Never touches the browser: an agent asks for these before it has started one.
-    if (verb == "skills") return runSkills(args, out(), err());
-    if (verb == "help") return runHelp(args, out(), err());
-
     std::string host = takeOption(args, "--host", "127.0.0.1");
     int port = toInt(takeOption(args, "--port", takeOption(args, "-p", "9222")), -1);
     std::string token = takeOption(args, "--token", takeOption(args, "--auth-token", getenv("ANOA_TOKEN") ? getenv("ANOA_TOKEN") : ""));
-    if (port < 1 || port > 65535) return fail("--port must be 1-65535", kUsage);
     std::string tabId = takeOption(args, "--tab");
+    // Never touches the browser: an agent asks for these before it has started one. The connection options
+    // are still taken off first, because an agent appends them to every command.
+    if (verb == "skills") return runSkills(args, out(), err());
+    if (verb == "help") return runHelp(args, out(), err());
+
+    if (port < 1 || port > 65535) return fail("--port must be 1-65535", kUsage);
     if (!tabId.empty() && !isValidTabId(tabId) && !isValidTabName(tabId)) return fail("--tab takes an id like t1 or a name, not '" + tabId + "'", kUsage);
 
     auto ws = std::make_unique<WebSocketTransport>();

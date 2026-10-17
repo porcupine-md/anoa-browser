@@ -112,9 +112,9 @@ const Group kGroups[] = {
   anoa-engine network                  every request: kind or method, status, ms
       --clear                          forget what has been recorded so far
 
-  Recorded inside the page, from the first command that touched it, so they
-  cover what happened before the command ran. The buffer starts empty on every
-  page load and holds the last 500 entries.)"},
+  Recorded inside the page from the moment it starts loading, so they cover
+  what happened before the command ran. The buffer starts empty on every page
+  load and holds the last 500 entries.)"},
 
     {"agents", "AGENTS", R"(  anoa-engine skills list              what skill documents this binary carries
   anoa-engine skills get core          the core workflow, for an agent to read

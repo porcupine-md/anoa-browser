@@ -705,7 +705,7 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Input.dispatchMouseEvent") {
         auto type = p.value("type", "");
         if (type == "mouseWheel") {
-            // ponytail: wheel is emulated with scrollBy; synthesize native scroll events if a page needs real wheel events.
+            if (t->wheel(p.value("x", 0.0), p.value("y", 0.0), p.value("deltaX", 0.0), p.value("deltaY", 0.0))) return t->flushInput([r] { r(Result::Ok()); });
             return t->call(0, "(scrollBy(__wkP.deltaX || 0, __wkP.deltaY || 0), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
         }
         t->mouse(type, p.value("x", 0.0), p.value("y", 0.0), p.value("button", "none"), p.value("buttons", 0), p.value("clickCount", 1), p.value("modifiers", 0));
@@ -725,9 +725,10 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Emulation.setDeviceMetricsOverride") {
         t->setViewport(p.value("width", 0.0), p.value("height", 0.0));
         t->dsf = p.value("deviceScaleFactor", 0.0);
+        t->setEmulation("dpr", t->dsf > 0 ? json(t->dsf) : json(nullptr));
         return ok();
     }
-    if (method == "Emulation.clearDeviceMetricsOverride") { t->dsf = 0; return ok(); }
+    if (method == "Emulation.clearDeviceMetricsOverride") { t->dsf = 0; t->setEmulation("dpr", nullptr); return ok(); }
     if (method == "Emulation.setUserAgentOverride" || method == "Network.setUserAgentOverride") { t->setUserAgent(p.value("userAgent", "")); return ok(); }
     if (method == "Emulation.setEmulatedMedia") {
         t->setMedia(p.value("media", ""));

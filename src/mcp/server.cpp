@@ -51,7 +51,8 @@ const char* kInstructions =
 
 }  // namespace
 
-McpServer::McpServer(Connect connect, std::string host, int port) : connect_(std::move(connect)), host_(std::move(host)), port_(port) {}
+McpServer::McpServer(Connect connect, std::string host, int port, bool selfHosted)
+    : connect_(std::move(connect)), host_(std::move(host)), port_(port), selfHosted_(selfHosted) {}
 
 std::string McpServer::handle(const std::string& body, int* httpStatus) {
     auto status = [&](int c) { if (httpStatus) *httpStatus = c; };
@@ -122,6 +123,11 @@ json McpServer::callTool(const json& params) {
         return rc ? toolContent(trim(err), true) : toolContent(trim(out));
     }
 
+    if (tool->verb == "close" && selfHosted_) {
+        gBrowser.closeAfterReply = true;
+        return toolContent("closed");
+    }
+
     // A fresh attach per call, like each CLI command: "the active tab" is the tab that is active now.
     std::string why;
     auto transport = connect_(&why);
@@ -156,6 +162,7 @@ static void serveStdio(McpServer& server) {
         if (trim(line).empty()) continue;
         std::string reply = server.handle(line);
         if (!reply.empty()) { std::cout << reply << "\n"; std::cout.flush(); }
+        if (gBrowser.closeAfterReply) { platform::post([] { platform::quit(); }); return; }
     }
 }
 
@@ -249,7 +256,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
     auto serve = [] {
         std::thread([] {
             McpServer server([](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); },
-                             "127.0.0.1", gBrowser.port);
+                             "127.0.0.1", gBrowser.port, true);
             serveStdio(server);
             // The agent host closed stdin: the browser goes with it.
             platform::post([] { std::_Exit(0); });
@@ -267,7 +274,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
 #ifndef _WIN32
 std::string mcpHttp(const std::string& body, int* status) {
     static McpServer server([](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); },
-                            "127.0.0.1", gBrowser.port);
+                            "127.0.0.1", gBrowser.port, true);
     return server.handle(body, status);
 }
 #endif

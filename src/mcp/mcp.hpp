@@ -34,7 +34,9 @@ public:
     /// `connect` opens a fresh transport to the browser for each tool call (so "the active tab" is the
     /// tab that is active now). Returns null with `why` set when the browser cannot be reached.
     using Connect = std::function<std::unique_ptr<AgentTransport>(std::string* why)>;
-    McpServer(Connect connect, std::string host, int port);
+    /// `selfHosted`: the server runs inside the browser it drives, so browser_close has to answer before the
+    /// process goes (the door that sent the reply quits it, see Browser::closeAfterReply).
+    McpServer(Connect connect, std::string host, int port, bool selfHosted = false);
 
     /// One JSON-RPC message in; the reply, or empty for a notification.
     std::string handle(const std::string& body, int* httpStatus = nullptr);
@@ -46,6 +48,7 @@ private:
     Connect connect_;
     std::string host_;
     int port_;
+    bool selfHosted_;
     std::mutex busy_;   // one command at a time: commands share one browser
 };
 
