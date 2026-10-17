@@ -113,7 +113,7 @@ Result WebSocketTransport::call(const std::string& method, const json& params, c
     auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     for (;;) {
         json msg;
-        if (!readMessage(msg, msLeft(deadline))) return Result::Err(Clock::now() >= deadline ? method + " timed out" : "connection lost");
+        if (!readMessage(msg, msLeft(deadline))) return Result::Err(ws_.closed() ? "connection lost" : method + " timed out");
         if (msg.contains("id") && msg["id"] == id) {
             if (msg.contains("error")) return Result::Err(msg["error"].value("message", "error"), msg["error"].value("code", -32000));
             return Result::Ok(msg.value("result", json::object()));

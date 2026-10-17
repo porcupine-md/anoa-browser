@@ -342,6 +342,14 @@ void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, 
         createTab(p, [](std::string) {});
         return S_OK;
     }).Get(), &tok);
+    // Geolocation is answered from `set geo` / Emulation.setGeolocationOverride; a permission prompt nobody can
+    // see would leave getCurrentPosition pending forever.
+    t->wv->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* a) -> HRESULT {
+        COREWEBVIEW2_PERMISSION_KIND kind;
+        a->get_PermissionKind(&kind);
+        if (kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION) a->put_State(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+        return S_OK;
+    }).Get(), &tok);
     wireDownloads(t);
     wireDialogs(t);
 
