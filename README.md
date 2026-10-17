@@ -7,7 +7,7 @@ Puppeteer, Playwright (`connectOverCDP`) and other CDP clients drive it like Chr
 |---|---|---|
 | macOS 14+ | WKWebView (WebKit) | emulated by anoa-engine (`src/cdp.cpp`, `src/tab.cpp`, `src/js.hpp`) |
 | Linux | WebKitGTK 4.1 (≥ 2.42) | emulated by anoa-engine |
-| Windows 10/11 | WebView2 (Chromium) | native — WebView2's own endpoint is exposed |
+| Windows 10/11 | WebView2 (Chromium) | native, behind anoa-engine's endpoint (tab registry, `Target.createTarget`, `/mcp`) |
 
 One binary per platform, C++20. The only third-party code is `third_party/json.hpp` (nlohmann/json, MIT, header-only).
 
@@ -81,7 +81,8 @@ src/common.hpp, browser.hpp   model + platform interface
 src/cdp.cpp                   CDP dispatcher, targets/sessions, cookies, IO
 src/tab.cpp                   frames, execution contexts, lifecycle events
 src/js.hpp                    in-page runtime (RemoteObjects, DOM helpers, hooks)
-src/server.cpp                HTTP + WebSocket endpoint (POSIX)
+src/server.cpp                HTTP + WebSocket endpoint (macOS/Linux)
+src/net.hpp                   sockets on POSIX and Winsock
 src/ws.hpp                    WebSocket framing shared by server and client
 src/agent/transport.*         how agent commands reach a browser: WebSocket (CLI) or in-process (MCP)
 src/agent/cli.cpp, help.cpp   agent commands, help and skills (ported from anoa-browser)
@@ -89,7 +90,7 @@ src/agent/agent_script.hpp    in-page helper behind refs, recorders and waits (f
 src/mcp/                      MCP tool table, JSON-RPC server, stdio and HTTP doors
 src/platform/mac.mm           AppKit + WKWebView
 src/platform/gtk.cpp          GTK3 + WebKitGTK
-src/platform/win.cpp          Win32 + WebView2
+src/platform/win.cpp          Win32 + WebView2, and the CDP proxy in front of it
 ```
 
 ### Headless
@@ -120,7 +121,6 @@ scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods rep
   to navigations, not subresources.
 - Main frame only (no iframe / worker targets); no Debugger / Profiler / HeapProfiler / Tracing.
 - Linux: popups share the opener's content manager, so their console/binding messages are attributed to the opener.
-- Windows: CDP is WebView2's own; `Target.createTarget` cannot open new windows.
 - macOS uses one WebKit SPI (`_windowOcclusionDetectionEnabled`) so covered windows keep rendering.
 
 ## Test

@@ -32,7 +32,7 @@ try {
   browser = await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: { width: 900, height: 600 } });
   const version = await browser.version();
   console.log('connected:', version);
-  // Use the initial tab (WebView2 cannot open new targets).
+  // Use the initial tab.
   const page = (await browser.pages())[0] ?? await browser.newPage();
   await page.setViewport({ width: 900, height: 600 });
 
@@ -96,8 +96,7 @@ try {
     await new Promise(r => tmp.close(r));
     await assert.rejects(page.goto(`http://127.0.0.1:${closed}/`), /ERR_CONNECTION_REFUSED/);
   });
-  // WebView2 (Windows) cannot create new targets.
-  if (process.platform !== 'win32') await step('second page + close', async () => {
+  await step('second page + close', async () => {
     const p2 = await browser.newPage();
     await p2.goto(base + '/two');
     assert.equal(await p2.$eval('h1', e => e.textContent), 'two');

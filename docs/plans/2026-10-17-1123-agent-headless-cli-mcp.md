@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: in progress — Phases 0–4 done (2026-10-17)
+- Status: in progress — Phases 0–5 done (2026-10-17)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -170,6 +170,13 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
   `CallDevToolsProtocolMethod` + per-event `GetDevToolsProtocolEventReceiver` subscriptions.
 - Agent CLI + MCP then work unchanged on Windows.
 - **Done when:** the same CLI/MCP suites pass on `windows-latest`, including `tab new`.
+- **Result (done):** WebView2 runs with an internal DevTools port; anoa-engine's own endpoint (Winsock) relays CDP and
+  answers `Target.createTarget/closeTarget/activateTarget` (one WebView2 per tab, InPrivate for `--isolated`, profiles
+  for `--profile`), annotates targets with the tab registry (kept across target-id swaps, listed in opening order),
+  keeps emulation on each tab's host session so it outlives a command, handles downloads, answers dialogs unless a
+  client enabled the Page domain, grants geolocation, and serves `/json/*`, `/mcp`, `/setup`. The agent CLI, MCP
+  (HTTP + stdio, the latter spawning the browser in a job object) and Fase-3 suites pass on `windows-latest`, plus
+  Puppeteer/Playwright in window and headless mode.
 
 ### Phase 6 — Packaging
 - Release workflow: tagged builds attach `anoa-engine-{macos-universal,linux-x86_64,linux-aarch64,windows-x64}`.
