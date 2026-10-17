@@ -16,6 +16,7 @@
 #include <shlobj.h>
 #include <wrl.h>
 
+#include <algorithm>
 #include <fstream>
 #include <future>
 #include <map>
@@ -111,6 +112,13 @@ void annotate(json& ti) {
     ti["anoaTabId"] = m.tabId;
     ti["anoaActive"] = gActive == id;
     if (!m.name.empty()) ti["anoaTabName"] = m.name;
+}
+
+/// Chromium lists the newest target first; anoa lists tabs in the order they were opened (t1, t2, …).
+void sortByTab(json& list) {
+    if (!list.is_array()) return;
+    auto num = [](const json& t) { auto id = t.value("anoaTabId", ""); return id.size() > 1 ? atoi(id.c_str() + 1) : 1 << 30; };
+    std::stable_sort(list.begin(), list.end(), [&](const json& a, const json& b) { return num(a) < num(b); });
 }
 
 WinTab* tabByTarget(const std::string& id) {
@@ -447,6 +455,7 @@ json targetList(const std::string& host) {
         t["devtoolsFrontendUrl"] = "";
         out.push_back(t);
     }
+    sortByTab(out);
     return out;
 }
 
@@ -553,7 +562,11 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
                             attachFor.erase(it);
                         }
                     }
-                    if (method == "Target.getTargets" && m.contains("result")) { for (auto& ti : m["result"]["targetInfos"]) annotate(ti); changed = true; }
+                    if (method == "Target.getTargets" && m.contains("result")) {
+                        for (auto& ti : m["result"]["targetInfos"]) annotate(ti);
+                        sortByTab(m["result"]["targetInfos"]);
+                        changed = true;
+                    }
                     if (method == "Target.getTargetInfo" && m.contains("result")) { annotate(m["result"]["targetInfo"]); changed = true; }
                 } else if (m.contains("params") && m["params"].is_object() && m["params"].contains("targetInfo")) {
                     if (m.value("method", "") == "Target.attachedToTarget") {
