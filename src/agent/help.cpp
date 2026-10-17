@@ -29,8 +29,8 @@ const Group kGroups[] = {
     --token <secret>                   its bearer token (or $ANOA_TOKEN)
     --tab <id|name>                    which tab to act on (default: the active one))"},
 
-    {"tabs", "TABS  — one browser, many pages", R"(  anoa-engine tab new [url]            open a tab, print its id
-      --name <name>                    call it something; --tab takes it after
+    {"tabs", "TABS  — one browser, many pages", R"(  anoa-engine tab new [url]            open a tab, wait for it to load, print its id
+      --name <name>                    call it something (printed instead); --tab takes it
       --profile <name>                 its own persistent cookies and storage
       --isolated                       a throwaway cookie jar, gone with the tab
   anoa-engine tab list                 every tab; * marks the active one
@@ -99,7 +99,7 @@ const Group kGroups[] = {
   anoa-engine storage session ...      the same, for sessionStorage
 
   anoa-engine set viewport <w> <h> [scale]  resize the page
-  anoa-engine set device [name]        a preset; no name lists them
+  anoa-engine set device [name]        a preset: screen, scale and user agent; none lists them
   anoa-engine set geo <lat> <lng>      override geolocation
   anoa-engine set offline [on|off]     cut the page's fetch/XHR/WebSocket off
   anoa-engine set headers '<json>'     extra HTTP headers on navigations

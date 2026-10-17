@@ -20,7 +20,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ fixture
 
-const INDEX_HTML = `<!doctype html><title>Sweep</title>
+const INDEX_HTML = `<!doctype html><meta name=viewport content="width=device-width"><title>Sweep</title>
 <h1>Sweep page</h1>
 <input id=q aria-label=Query>
 <button id=go onclick="out.textContent='got '+q.value">Go</button>
@@ -394,7 +394,8 @@ step('screenshot', null, null, async (_, S, name) => {
   const g = join(tmp, `${name}-full.png`);
   ok(await S.call(['screenshot', g, '--full'], 'browser_screenshot', { path: g, full: true }));
   const [fw, fh] = pngSize(g);
-  assert.ok(w > 0 && h > 0 && fw === w && fh > h * 2, `viewport ${w}x${h}, full ${fw}x${fh}`);
+  // Chromium leaves its 15px scrollbar out of a full-page capture, as Playwright's fullPage does.
+  assert.ok(w > 0 && h > 0 && fw <= w && fw >= w - 20 && fh > h * 2, `viewport ${w}x${h}, full ${fw}x${fh}`);
 });
 step('pdf', null, null, async (_, S, name) => {
   const f = join(tmp, `${name}.pdf`);
@@ -425,6 +426,7 @@ step('downloads', null, null, async (_, S) => {
 step('tab new / list / --tab / select / close', null, null, async (_, S, name) => {
   reset();
   const tabName = `side-${name}`;
+  try {
   const made = json(await S.call(['tab', 'new', PAGE2, '--name', tabName, '--json'], 'browser_tab', { action: 'new', target: PAGE2, name: tabName, json: true }));
   const id = made.tab; assert.match(id, /^t\d+$/, JSON.stringify(made)); assert.equal(made.name, tabName);
   const list = await S.call(['tab', 'list'], 'browser_tab', { action: 'list' });
@@ -442,25 +444,31 @@ step('tab new / list / --tab / select / close', null, null, async (_, S, name) =
   assert.equal(probe('document.title'), 'Sweep');
   ok(await S.call(['tab', 'close', tabName], 'browser_tab', { action: 'close', target: tabName }));
   assert.doesNotMatch(anoa('tab', 'list').out, new RegExp(tabName));
+  } finally { anoa('tab', 'close', tabName); anoa('tab', 'select', 't1'); }
 });
 step('tab new --isolated has its own cookies', null, null, async (_, S, name) => {
   reset(); anoa('cookies', 'clear'); anoa('cookies', 'set', 'shared', '1');
   const n = `iso-${name}`;
-  ok(await S.call(['tab', 'new', INDEX, '--name', n, '--isolated'], 'browser_tab', { action: 'new', target: INDEX, name: n, isolated: true }));
-  assert.equal(probe('document.cookie', n), '', 'isolated tab sees the default jar');
-  assert.match(probe('document.cookie'), /shared=1/);
-  anoa('tab', 'close', n);
-  anoa('cookies', 'clear');
+  try {
+    ok(await S.call(['tab', 'new', INDEX, '--name', n, '--isolated'], 'browser_tab', { action: 'new', target: INDEX, name: n, isolated: true }));
+    assert.equal(probe('document.cookie', n), '', 'isolated tab sees the default jar');
+    assert.match(probe('document.cookie'), /shared=1/);
+  } finally { anoa('tab', 'close', n); anoa('cookies', 'clear'); }
 });
+// A profile keeps what is persistent: a cookie with an expiry and localStorage. (Session cookies end with the
+// profile's last tab on Windows, as they do in Chrome.)
 step('tab new --profile keeps its storage', null, null, async (_, S, name) => {
   const n = `prof-${name}`, p = `p-${name}`;
-  ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
-  anoa('--tab', n, 'cookies', 'set', 'pc', name);
-  anoa('tab', 'close', n);
-  ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
-  assert.match(probe('document.cookie', n), new RegExp(`pc=${name}`), 'the profile forgot its cookie');
-  assert.doesNotMatch(probe('document.cookie') ?? '', /pc=/, 'the profile leaked into the default jar');
-  anoa('tab', 'close', n);
+  try {
+    ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
+    probe(`(document.cookie = "pc=${name}; max-age=3600", localStorage.setItem("pk", "${name}"), 1)`, n);
+    anoa('tab', 'close', n);
+    ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
+    assert.match(probe('document.cookie', n), new RegExp(`pc=${name}`), 'the profile forgot its cookie');
+    assert.equal(probe('localStorage.getItem("pk")', n), name, 'the profile forgot its localStorage');
+    assert.doesNotMatch(probe('document.cookie') ?? '', /pc=/, 'the profile leaked into the default jar');
+    assert.equal(probe('localStorage.getItem("pk")'), null, 'the profile leaked into the default storage');
+  } finally { anoa('tab', 'close', n); }
 });
 step('closing the last tab -> failure', null, null, async (_, S) => {
   const r = await S.call(['tab', 'close', 't1'], 'browser_tab', { action: 'close', target: 't1' });
