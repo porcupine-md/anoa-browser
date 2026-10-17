@@ -3,6 +3,10 @@
 // anoa-engine — a minimal native-webview browser that speaks the Chrome DevTools Protocol.
 
 #include <csignal>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <cstdlib>
 
 #include <iostream>
@@ -23,6 +27,12 @@ void runSelfTest();
 
 int main(int argc, char** argv) {
     gDebug = getenv("ANOA_DEBUG") != nullptr;
+#ifdef _WIN32
+    // Same bytes as on macOS/Linux: no \n -> \r\n translation (MCP and scripts compare output exactly).
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
     // Agent commands (`anoa-engine open …`, `anoa-engine --tab t2 get text`) run and exit without
     // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
     {
