@@ -1,0 +1,93 @@
+# anoa-engine
+
+A minimal browser on the **native system webview** that speaks the **Chrome DevTools Protocol**.
+Puppeteer, Playwright (`connectOverCDP`) and other CDP clients drive it like Chrome — without shipping Chromium.
+
+| Platform | Engine | CDP |
+|---|---|---|
+| macOS 14+ | WKWebView (WebKit) | emulated by anoa-engine (`src/cdp.cpp`, `src/tab.cpp`, `src/js.hpp`) |
+| Linux | WebKitGTK 4.1 (≥ 2.42) | emulated by anoa-engine |
+| Windows 10/11 | WebView2 (Chromium) | native — WebView2's own endpoint is exposed |
+
+One binary per platform, C++20. The only third-party code is `third_party/json.hpp` (nlohmann/json, MIT, header-only).
+
+## Build
+
+```sh
+cmake -S . -B build && cmake --build build -j
+```
+
+- **macOS**: Xcode command line tools.
+- **Linux**: `sudo apt install build-essential cmake pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev` (Ubuntu 24.04 / Debian 12+).
+- **Windows**: Visual Studio 2022 (MSVC). The WebView2 SDK is downloaded from NuGet at configure time and linked
+  statically together with the CRT. Needs the WebView2 Runtime (preinstalled on Windows 11).
+
+## Run
+
+```sh
+anoa-engine                                          # plain browser
+anoa-engine https://example.com --remote-debugging-port=9222
+```
+
+Prints `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>` (same line as Chrome, so
+`puppeteer.launch({ executablePath })` works).
+
+| flag | |
+|---|---|
+| `--remote-debugging-port=N` | enable CDP on 127.0.0.1:N (`0` = random port) |
+| `--remote-allow-origins=a,b\|*` | allow WebSocket connections that send an `Origin` header |
+| `--user-data-dir=PATH` | separate persistent profile |
+
+`ANOA_DEBUG=1` logs CDP traffic to stderr (macOS/Linux).
+
+Endpoints: `/json/version`, `/json/list`, `/json/new?url`, `/json/activate/<id>`, `/json/close/<id>`,
+`ws://…/devtools/browser/<id>`, `ws://…/devtools/page/<id>`.
+
+```js
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222' });
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');   // Playwright
+```
+
+## Layout
+
+```
+src/common.hpp, browser.hpp   model + platform interface
+src/cdp.cpp                   CDP dispatcher, targets/sessions, cookies, IO
+src/tab.cpp                   frames, execution contexts, lifecycle events
+src/js.hpp                    in-page runtime (RemoteObjects, DOM helpers, hooks)
+src/server.cpp                HTTP + WebSocket endpoint (POSIX)
+src/platform/mac.mm           AppKit + WKWebView
+src/platform/gtk.cpp          GTK3 + WebKitGTK
+src/platform/win.cpp          Win32 + WebView2
+```
+
+## What works (macOS / Linux)
+
+Target (flatten sessions, auto-attach, waitForDebuggerOnStart, browser contexts), Page (navigate, reload, history,
+lifecycle events, frame tree, isolated worlds, scripts on new document, screenshot, PDF, dialogs, popups), Runtime
+(evaluate, callFunctionOn, getProperties, bindings, console, exceptions), DOM (describe/resolve/quads/box model/scroll/
+file inputs), Input (native mouse + keyboard events), Emulation (viewport, user agent, JS disabled; media + color
+scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods reply `{}` so clients keep going.
+
+## Known limits
+
+- No request interception (Fetch / `setRequestInterception`); only main-document network events.
+- `networkidle` fires right after `load`; full-page screenshots only capture the viewport.
+- Main frame only (no iframe / worker targets); no Debugger / Profiler / HeapProfiler / Tracing.
+- Downloads are cancelled.
+- Linux: popups share the opener's content manager, so their console/binding messages are attributed to the opener.
+- Windows: CDP is WebView2's own; `Target.createTarget` cannot open new windows.
+- macOS uses one WebKit SPI (`_windowOcclusionDetectionEnabled`) so covered windows keep rendering.
+
+## Test
+
+```sh
+cd test && npm install && node smoke.mjs && node playwright.mjs   # ANOA_BIN=/path/to/anoa-engine to override
+
+# Linux under Xvfb (from the repo root)
+docker build -f test/linux.Dockerfile -t anoa-linux . && docker run --rm anoa-linux
+```
+
+## License
+
+MIT © 2026 Eka Tresna Irawan <anak10thn@gmail.com>

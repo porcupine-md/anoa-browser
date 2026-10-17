@@ -1,0 +1,21 @@
+# Linux build + test image (WebKitGTK backend under Xvfb).
+#   docker build -f test/linux.Dockerfile -t anoa-linux .
+#   docker run --rm anoa-linux
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive NO_AT_BRIDGE=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+      xvfb xauth dbus-x11 ca-certificates fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+WORKDIR /src
+COPY test/package.json test/package-lock.json test/
+RUN cd test && npm ci --ignore-scripts
+COPY CMakeLists.txt ./
+COPY third_party third_party
+COPY src src
+RUN cmake -S . -B build && cmake --build build -j"$(nproc)"
+COPY test/*.mjs test/
+CMD ["sh", "-c", "cd test && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'"]

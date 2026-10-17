@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            bin: build/anoa-engine
+          - os: ubuntu-24.04
+            bin: build/anoa-engine
+          - os: windows-latest
+            bin: build/Release/anoa-engine.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb dbus-x11
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j 4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anoa-engine-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ matrix.bin }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test deps
+        working-directory: test
+        run: npm ci --ignore-scripts
+
+      - name: Test (macOS / Windows)
+        if: runner.os != 'Linux'
+        working-directory: test
+        shell: bash
+        env:
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
+        run: |
+          node smoke.mjs
+          node playwright.mjs
+
+      - name: Test (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        working-directory: test
+        env:
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
+          NO_AT_BRIDGE: 1
+        run: xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'

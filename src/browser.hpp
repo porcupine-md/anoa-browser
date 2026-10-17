@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
+//
+// Platform-independent browser model + CDP state. Everything here runs on the UI thread.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <set>
+
+#include "common.hpp"
+
+struct Cookie {
+    std::string name, value, domain, path = "/";
+    double expires = -1;   // seconds since epoch, -1 = session
+    bool httpOnly = false, secure = false;
+    std::string sameSite;  // "", "Lax", "Strict", "None"
+    std::string url;       // only used when setting
+};
+
+struct HistoryItem { std::string url, title; };
+
+struct ViewRect { double x = 0, y = 0, w = 0, h = 0; };
+
+struct BrowserContext {
+    std::string id = newId();
+    void* store = nullptr;   // platform data store
+    bool persistent = true;
+};
+
+class Tab {
+public:
+    // ---- identity / CDP state (core) ----
+    std::string id = newId();
+    BrowserContext* ctx = nullptr;
+    std::string openerId;
+    std::vector<std::string> worldNames{""};   // 0 = page world
+    std::vector<int> ctxIds{0};
+    struct Script { std::string id, source; int world; };
+    std::vector<Script> scripts;
+    struct Binding { std::string name; int world; };
+    std::vector<Binding> bindings;
+
+    std::string loaderId = newId();
+    bool dclFired = false, responded = false;
+    // Page.navigate bookkeeping: the reply belongs to the first load that *starts* after the call.
+    bool awaitingStart = false, ownsLoad = false;
+    std::string pendingLoaderId;
+    std::function<void(std::optional<std::string>)> navReply;
+    std::function<void(bool, std::string)> dialogReply;
+    int waiters = 0;
+    std::string startURL;
+    double dsf = 0;   // emulated device scale factor (0 = native)
+    std::vector<std::function<void()>> whenAnnounced;   // run once the tab is handed to CDP clients
+
+    virtual ~Tab() = default;
+
+    // ---- platform operations ----
+    virtual void load(const std::string& url, const std::string& referrer) = 0;
+    virtual void reload(bool ignoreCache) = 0;
+    virtual void stop() = 0;
+    virtual std::vector<HistoryItem> history(int& current) = 0;
+    virtual void goToHistory(int index) = 0;
+    /// Run an async JS function body with one string argument `__wkPj` in content world `world`.
+    /// cb(ok, result-or-error, isJSException)
+    virtual void callJS(int world, const std::string& body, const std::string& arg,
+                        std::function<void(bool, std::string, bool)> cb) = 0;
+    virtual void evalJS(int world, const std::string& src) = 0;
+    /// Re-install user scripts (base hooks + bindings + scripts) into the content manager.
+    virtual void applyScripts() = 0;
+    virtual void registerWorld(const std::string& name) = 0;
+    /// Snapshot of a viewport rect (CSS px). cb(ok, base64-or-error)
+    virtual void screenshot(ViewRect r, double scale, const std::string& fmt, int quality, std::function<void(bool, std::string)> cb) = 0;
+    virtual void pdf(std::function<void(bool, std::string /*bytes or error*/)> cb) = 0;
+    virtual void mouse(const std::string& type, double x, double y, const std::string& button, int buttons, int clicks, int mods) = 0;
+    virtual void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text,
+                     const std::string& unmodified, int mods, bool repeat) = 0;
+    /// Callback once the page has processed previously sent input.
+    virtual void flushInput(std::function<void()> cb) = 0;
+    virtual void setViewport(double w, double h) = 0;
+    virtual double backingScale() = 0;
+    virtual void setUserAgent(const std::string& ua) = 0;
+    virtual void setMedia(const std::string& media) = 0;
+    virtual void setColorScheme(const std::string& scheme) = 0;
+    virtual void setJSEnabled(bool on) = 0;
+    virtual void close() = 0;
+    virtual void focus() = 0;
+    virtual json bounds() = 0;
+    virtual void setBounds(const json& b) = 0;
+    virtual long windowId() = 0;
+    virtual std::string url() = 0;
+    virtual std::string title() = 0;
+
+    // ---- core (tab.cpp) ----
+    std::string urlString() { auto u = url(); return u.empty() ? "about:blank" : u; }
+    std::string origin();
+    json targetInfo();
+    json listJSON(const std::string& host);
+    json frameInfo();
+    json ctxDesc(size_t i);
+    int worldIndex(int ctx);
+    int ensureWorld(const std::string& name);
+    std::vector<std::pair<std::string, int>> allScripts();   // (source, world) in install order
+    void call(int world, const std::string& expr, json params, std::optional<std::string> fallback, Done done);
+    void navigate(const std::string& url, const std::string& referrer, std::function<void(json)> reply);
+    void start();
+    void release();
+    double scale() { return dsf > 0 ? dsf : backingScale(); }
+
+    // ---- events from the platform layer ----
+    void onProvisionalStart();
+    void onResponse(int status, const json& headers, const std::string& mime, const std::string& url);
+    void onCommit();
+    void onFinish();
+    void onFail(const std::string& errorText, bool cancelled);
+    void onMessage(const std::string& world, const std::string& body);
+    void onTitle();
+    void onCrash();
+    void onClosed();
+    void onDialog(const std::string& type, const std::string& msg, const std::string& def, std::function<void(bool, std::string)> reply);
+    void onWindowOpen(const std::string& url);
+    void lifecycle(const char* name);
+    void domContentLoaded();
+};
+
+struct Conn;
+
+struct Session {
+    std::string id;
+    Conn* conn;
+    std::string tabId;   // "" = browser target
+    bool runtime = false, waiting = false;
+};
+
+struct Conn {
+    int id;
+    std::function<void(const std::string&)> send;   // thread-safe
+    std::function<void()> close;
+    std::map<std::string, std::unique_ptr<Session>> sessions;
+    Session* root = nullptr;
+    bool discover = false, autoAttach = false, waitOnStart = false;
+
+    void event(const std::string& method, json params, const std::string& sid = "");
+    Session* attach(Tab* t, bool waiting);
+    void detach(Session* s);
+    void handle(const std::string& text);
+};
+
+class Browser {
+public:
+    std::string id = newId();
+    std::vector<std::unique_ptr<Tab>> tabs;
+    std::map<int, std::unique_ptr<Conn>> conns;
+    std::unique_ptr<BrowserContext> defaultCtx = std::make_unique<BrowserContext>();
+    std::map<std::string, std::unique_ptr<BrowserContext>> contexts;
+    std::map<std::string, std::pair<std::string, size_t>> streams;   // IO domain
+    int ctxSeq = 0;
+    std::set<std::string> allowOrigins;
+    int port = -1;   // -1 = CDP disabled
+
+    int nextCtx() { return ++ctxSeq; }
+    Tab* tab(const std::string& id);
+    Tab* tabForWindow(long windowId);
+    BrowserContext* context(const json& id);
+    Tab* keyTab();
+    Tab* newTab(const std::string& url, BrowserContext* ctx = nullptr, bool background = false);
+    /// Register a tab created by the platform (new window or popup) and announce it to clients.
+    void added(Tab* t, bool popup);
+    void removed(Tab* t);
+    Conn* addConn(std::function<void(const std::string&)> send, std::function<void()> close, const std::string& pageTab);
+    void connClosed(int id);
+    bool isAttached(Tab* t);
+    void emit(Tab* t, const std::string& method, json params);
+    void infoChanged(Tab* t);
+};
+
+extern Browser gBrowser;
+
+void dispatch(Session* s, const std::string& method, const json& p, Done r);
+
+// ---- implemented per platform ----
+namespace platform {
+void init();
+void run();
+void quit();
+/// Run on the UI thread (callable from any thread).
+void post(std::function<void()> fn);
+Tab* createTab(BrowserContext* ctx, const std::string& url, bool background);
+void* createStore(bool persistent, const std::string& profileDir);
+void destroyStore(void* store);
+void getCookies(BrowserContext* ctx, std::function<void(std::vector<Cookie>)> cb);
+void setCookies(BrowserContext* ctx, const std::vector<Cookie>& c, std::function<void()> cb);
+void deleteCookies(BrowserContext* ctx, const std::vector<Cookie>& c, std::function<void()> cb);
+}  // namespace platform
+
+std::string netErrorText(long code, const std::string& domain);
