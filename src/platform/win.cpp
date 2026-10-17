@@ -140,13 +140,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (port >= 0) {
         std::wstring args = L"--remote-debugging-port=" + std::to_wstring(port) + extra;
         options->put_AdditionalBrowserArguments(args.c_str());
-        announceDevTools(dataDir);
     }
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, dataDir.c_str(), options.Get(),
-        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([url](HRESULT, ICoreWebView2Environment* env) -> HRESULT {
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([url, port, dataDir](HRESULT, ICoreWebView2Environment* env) -> HRESULT {
             if (!env) { MessageBoxW(gWnd, L"WebView2 Runtime is not available.", L"anoa-engine", MB_ICONERROR); return S_OK; }
             return env->CreateCoreWebView2Controller(gWnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                [url](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
+                [url, port, dataDir](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
                     if (!c) return S_OK;
                     gController = c;
                     gController->put_IsVisible(TRUE);
@@ -168,6 +167,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                         return S_OK;
                     }).Get(), &tok);
                     gView->Navigate(url.c_str());
+                    // Announce only now: clients expect the page target to exist when they connect.
+                    if (port >= 0) announceDevTools(dataDir);
                     return S_OK;
                 }).Get());
         }).Get());
