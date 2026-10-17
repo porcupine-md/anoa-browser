@@ -26,6 +26,7 @@
 
 #include "../agent/transport.hpp"
 #include "../browser.hpp"
+#include "../js.hpp"
 #include "../mcp/mcp.hpp"
 #include "../ws.hpp"
 
@@ -58,6 +59,7 @@ struct WinTab {
     ComPtr<ICoreWebView2Controller> ctl;
     ComPtr<ICoreWebView2> wv;
     std::string targetId;
+    std::string emuScript;   // Page.addScriptToEvaluateOnNewDocument id of the page-side emulation shim
 };
 
 struct Meta { std::string tabId, name; };
@@ -78,7 +80,7 @@ void uiPost(std::function<void()> fn) { PostMessageW(gMsgWnd, WM_RUN, 0, (LPARAM
 
 /// Run on the UI thread and wait for the value `fn` passes to its callback (call from a non-UI thread).
 template <class T>
-T uiAwait(std::function<void(std::function<void(T)>)> fn, T fallback, int timeoutMs = 30000) {
+T uiAwait(std::function<void(std::function<void(T)>)> fn, T fallback, int timeoutMs) {
     auto p = std::make_shared<std::promise<T>>();
     auto f = p->get_future();
     auto once = std::make_shared<std::once_flag>();
@@ -93,11 +95,17 @@ Meta& metaFor(const std::string& targetId) {   // gMu held
     return m;
 }
 
+void refreshTargetIds();
+
 /// Add anoa's registry fields to a page target info (in place).
 void annotate(json& ti) {
     if (!ti.is_object() || ti.value("type", "") != "page") return;
     std::string id = ti.contains("targetId") ? ti.value("targetId", "") : ti.value("id", "");
     if (id.empty()) return;
+    bool known;
+    { std::lock_guard<std::mutex> lk(gMu); known = gMeta.count(id) > 0; }
+    // A cross-site navigation can give a tab a new target id; re-ask our tabs before calling it a new one.
+    if (!known) refreshTargetIds();
     std::lock_guard<std::mutex> lk(gMu);
     auto& m = metaFor(id);
     ti["anoaTabId"] = m.tabId;
@@ -108,6 +116,35 @@ void annotate(json& ti) {
 WinTab* tabByTarget(const std::string& id) {
     for (auto& t : gTabs) if (t->targetId == id) return t.get();
     return nullptr;
+}
+
+template <class T> T uiAwait(std::function<void(std::function<void(T)>)> fn, T fallback, int timeoutMs);
+
+/// Ask every tab for its current target id and carry its registry entry over when it changed.
+void refreshTargetIds() {
+    uiAwait<bool>([](std::function<void(bool)> done) {
+        auto left = std::make_shared<int>(0);
+        for (auto& t : gTabs) if (t->wv) ++*left;
+        if (*left == 0) return done(true);
+        for (auto& tp : gTabs) {
+            WinTab* t = tp.get();
+            if (!t->wv) continue;
+            t->wv->CallDevToolsProtocolMethod(L"Target.getTargetInfo", L"{}", Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+                [t, left, done](HRESULT, LPCWSTR result) -> HRESULT {
+                    auto j = json::parse(narrow(result), nullptr, false);
+                    std::string now = j.is_object() && j.contains("targetInfo") ? j["targetInfo"].value("targetId", "") : "";
+                    if (!now.empty() && now != t->targetId) {
+                        std::lock_guard<std::mutex> lk(gMu);
+                        auto it = gMeta.find(t->targetId);
+                        if (it != gMeta.end()) { gMeta[now] = it->second; gMeta.erase(it); }
+                        if (gActive == t->targetId) gActive = now;
+                        t->targetId = now;
+                    }
+                    if (--*left == 0) done(true);
+                    return S_OK;
+                }).Get());
+        }
+    }, false, 5000);
 }
 
 void layout(WinTab* t) {
@@ -414,7 +451,7 @@ json targetList(const std::string& host) {
 }
 
 std::string newTargetBlocking(NewTab req) {
-    return uiAwait<std::string>([req](std::function<void(std::string)> done) { createTab(req, done); }, "");
+    return uiAwait<std::string>([req](std::function<void(std::string)> done) { createTab(req, done); }, "", 30000);
 }
 
 bool closeTargetBlocking(const std::string& id) {
@@ -422,7 +459,7 @@ bool closeTargetBlocking(const std::string& id) {
         WinTab* t = tabByTarget(id);
         if (t) DestroyWindow(t->hwnd);
         done(t != nullptr);
-    }, false);
+    }, false, 30000);
 }
 
 void activate(const std::string& id) {
@@ -443,6 +480,25 @@ bool persistent(const std::string& m) {
            m == "Network.emulateNetworkConditions" || m == "Network.setExtraHTTPHeaders" || m == "Emulation.setTouchEmulationEnabled";
 }
 
+/// navigator.onLine follows the page-side shim (as on macOS/Linux); the network itself is cut by the host session.
+void applyOfflineShim(const std::string& targetId, bool offline) {
+    uiPost([targetId, offline] {
+        WinTab* t = tabByTarget(targetId);
+        if (!t || !t->wv) return;
+        std::string js = emulationJS(json{{"offline", offline}}.dump());
+        if (!t->emuScript.empty())
+            t->wv->CallDevToolsProtocolMethod(L"Page.removeScriptToEvaluateOnNewDocument", widen(json{{"identifier", t->emuScript}}.dump()).c_str(), nullptr);
+        t->emuScript.clear();
+        t->wv->CallDevToolsProtocolMethod(L"Page.addScriptToEvaluateOnNewDocument", widen(json{{"source", js}}.dump()).c_str(),
+            Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([t](HRESULT, LPCWSTR r) -> HRESULT {
+                auto j = json::parse(narrow(r), nullptr, false);
+                if (j.is_object()) t->emuScript = j.value("identifier", "");
+                return S_OK;
+            }).Get());
+        t->wv->CallDevToolsProtocolMethod(L"Runtime.evaluate", widen(json{{"expression", js}}.dump()).c_str(), nullptr);
+    });
+}
+
 /// CallDevToolsProtocolMethod on the tab's WebView2: a session that lives as long as the tab. Null when not ours.
 json hostCall(const std::string& targetId, const std::string& method, const json& params) {
     return uiAwait<json>([targetId, method, params](std::function<void(json)> done) {
@@ -461,7 +517,7 @@ json hostCall(const std::string& targetId, const std::string& method, const json
                 done(SUCCEEDED(hr) ? (j.is_object() ? j : json::object()) : json{{"__error", j.is_object() ? j.value("message", "failed") : narrow(result)}});
                 return S_OK;
             }).Get());
-    }, nullptr);
+    }, nullptr, 30000);
 }
 
 /// One client connection relayed to WebView2's endpoint, with the engine-owned methods answered here.
@@ -560,6 +616,7 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
                 if (m.contains("sessionId")) { std::lock_guard<std::mutex> lk(pmu); target = sessTarget[m["sessionId"].get<std::string>()]; }
                 if (!target.empty()) {
                     json r = hostCall(target, method, p);
+                    if (method == "Network.emulateNetworkConditions" && r.is_object()) applyOfflineShim(target, p.value("offline", false));
                     if (r.is_object()) return r.contains("__error") ? replyError(r["__error"].get<std::string>()) : reply(r);
                 }
             }
