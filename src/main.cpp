@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
                 p = q == std::string::npos ? q : q + 1;
             }
         } else if (startsWith(a, "--embed-origin=")) gBrowser.allowOrigins.insert(a.substr(15));
+        else if (startsWith(a, "--download-dir=")) gBrowser.downloadDir = a.substr(15);
         else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
         else if (a == "--help" || a == "-h") {
             printf("anoa-engine %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"

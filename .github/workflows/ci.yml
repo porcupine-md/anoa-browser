@@ -58,6 +58,7 @@ jobs:
             node --test --test-timeout=60000 agent_cli.test.mjs
             npx vitest run
             node mcp_stdio.mjs
+            node phase3.mjs
           fi
           node smoke.mjs
           node playwright.mjs
@@ -72,4 +73,4 @@ jobs:
           NO_AT_BRIDGE: 1
         run: >-
           xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c
-          'node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && npx vitest run && node mcp_stdio.mjs && node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'
+          'node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && npx vitest run && node mcp_stdio.mjs && node phase3.mjs && node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs'

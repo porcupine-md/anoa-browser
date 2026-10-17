@@ -136,9 +136,11 @@ public:
             return FALSE;
         }), this);
         g_signal_connect(view, "decide-policy", CB(+[](WebKitWebView*, WebKitPolicyDecision* d, WebKitPolicyDecisionType type, GtkTab*) -> gboolean {
-            // ponytail: downloads are cancelled (Chrome reports ERR_ABORTED too); add WebKitDownload when needed.
+            // Content the view cannot show is saved instead (download-started on the web context).
             if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE && !webkit_response_policy_decision_is_mime_type_supported(WEBKIT_RESPONSE_POLICY_DECISION(d))) {
-                webkit_policy_decision_ignore(d);
+                G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+                webkit_policy_decision_download(d);
+                G_GNUC_END_IGNORE_DEPRECATIONS
                 return TRUE;
             }
             return FALSE;
@@ -506,6 +508,50 @@ public:
     std::string title() override { const char* t = webkit_web_view_get_title(view); return t ? t : ""; }
 };
 
+// ---- downloads ----
+
+static GtkTab* tabForView(WebKitWebView* v) {
+    for (auto& t : gBrowser.tabs) if (static_cast<GtkTab*>(t.get())->view == v) return static_cast<GtkTab*>(t.get());
+    return nullptr;
+}
+
+static void downloadStarted(WebKitWebContext*, WebKitDownload* dl, gpointer) {
+    g_object_ref(dl);   // released when it finishes or fails
+    WebKitURIRequest* req = webkit_download_get_request(dl);
+    gBrowser.downloadBegan(tabForView(webkit_download_get_web_view(dl)), req ? webkit_uri_request_get_uri(req) : "", "", dl);
+    g_signal_connect(dl, "decide-destination", CB(+[](WebKitDownload* dl, char* suggested, gpointer) -> gboolean {
+        Download* d = gBrowser.downloadFor(dl);
+        std::string path = gBrowser.downloadPath(suggested ? suggested : "");
+        g_mkdir_with_parents(path.substr(0, path.rfind('/')).c_str(), 0755);
+        if (d) { d->suggested = suggested ? suggested : ""; d->path = path; gBrowser.downloadUpdated(*d); }
+        char* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        webkit_download_set_destination(dl, uri);
+        g_free(uri);
+        return TRUE;
+    }), nullptr);
+    g_signal_connect(dl, "received-data", CB(+[](WebKitDownload* dl, guint64, gpointer) {
+        if (Download* d = gBrowser.downloadFor(dl)) {
+            d->received = (double)webkit_download_get_received_data_length(dl);
+            if (WebKitURIResponse* r = webkit_download_get_response(dl)) d->total = (double)webkit_uri_response_get_content_length(r);
+        }
+    }), nullptr);
+    g_signal_connect(dl, "failed", CB(+[](WebKitDownload* dl, GError* e, gpointer) {
+        if (Download* d = gBrowser.downloadFor(dl)) {
+            d->state = e && e->domain == WEBKIT_DOWNLOAD_ERROR && e->code == WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER ? "cancelled" : "interrupted";
+            gBrowser.downloadUpdated(*d);
+        }
+    }), nullptr);
+    g_signal_connect(dl, "finished", CB(+[](WebKitDownload* dl, gpointer) {
+        if (Download* d = gBrowser.downloadFor(dl)) {   // still tracked: it did not fail
+            d->received = (double)webkit_download_get_received_data_length(dl);
+            if (d->total <= 0) d->total = d->received;
+            d->state = "completed";
+            gBrowser.downloadUpdated(*d);
+        }
+        g_object_unref(dl);
+    }), nullptr);
+}
+
 namespace platform {
 
 void init() { gtk_init(nullptr, nullptr); }
@@ -541,10 +587,13 @@ void* createStore(bool persistent, const std::string& profileDir) {
     }
     WebKitWebContext* c = webkit_web_context_new_with_website_data_manager(mgr);
     g_object_unref(mgr);
+    g_signal_connect(c, "download-started", G_CALLBACK(downloadStarted), nullptr);
     return c;
 }
 
 void destroyStore(void* store) { if (store) g_object_unref(store); }
+
+void cancelDownload(void* handle) { webkit_download_cancel(WEBKIT_DOWNLOAD(handle)); }
 
 static WebKitCookieManager* jar(BrowserContext* ctx) {
     return webkit_website_data_manager_get_cookie_manager(webkit_web_context_get_website_data_manager((WebKitWebContext*)ctx->store));

@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: in progress — Phases 0, 1, 2 done (2026-10-17)
+- Status: in progress — Phases 0–3 done (2026-10-17)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -148,6 +148,10 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
 - Engine work from §4: request log instrumentation, downloads, geolocation shim, named profiles, full-page
   screenshot.
 - **Done when:** the full `agent_cli.test.js` passes on macOS + Linux, with documented skips for partial features.
+- **Result (done):** downloads (`WKDownload` / `WebKitDownload`, `--download-dir`, `Anoa.getDownloads`,
+  `Browser.downloadWillBegin/Progress`, `Browser.setDownloadBehavior`), full-page screenshots (`--full`, Puppeteer
+  `fullPage`) by growing the viewport, page-side geolocation/offline/colour-scheme emulation, navigation headers,
+  `--isolated` / `--profile` contexts. e2e `test/phase3.mjs` passes on macOS and Linux; the full agent suite stays 54/54.
 
 ### Phase 4 — Linux true headless (WPE)
 - `src/platform/wpe.cpp`: WPE WebKit 2.x (`libwpewebkit-2.0`) with the headless/offscreen backend; selected by

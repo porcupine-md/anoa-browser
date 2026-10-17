@@ -43,6 +43,12 @@ static std::string str(NSString* s) { return s ? std::string(s.UTF8String) : std
 
 static AnoaRouter* gRouter;
 
+/// Downloads outlive the tab that started them, so one delegate holds them all.
+@interface AnoaDownloads : NSObject <WKDownloadDelegate>
+@property(strong) NSMutableArray<WKDownload*>* active;
+@end
+static AnoaDownloads* gDownloads;
+
 class MacTab : public Tab {
 public:
     NSWindow* window;
@@ -384,8 +390,21 @@ static void showTab(MacTab* t, bool background) {
         for (id k in http.allHeaderFields) headers[str([k description])] = str([http.allHeaderFields[k] description]);
         tab->onResponse(http ? (int)http.statusCode : 200, headers, str(r.response.MIMEType), str(r.response.URL.absoluteString));
     }
-    // ponytail: downloads are cancelled (Chrome reports ERR_ABORTED too); add WKDownload when needed.
-    decide(r.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+    decide(r.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyDownload);
+}
+- (void)webView:(WKWebView*)wv decidePolicyForNavigationAction:(WKNavigationAction*)a decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    decide(a.shouldPerformDownload ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyAllow);
+}
+- (void)adopt:(WKDownload*)download url:(NSURL*)url {
+    download.delegate = gDownloads;
+    [gDownloads.active addObject:download];
+    gBrowser.downloadBegan(tab, str(url.absoluteString), "", (__bridge void*)download);
+}
+- (void)webView:(WKWebView*)wv navigationResponse:(WKNavigationResponse*)r didBecomeDownload:(WKDownload*)download {
+    [self adopt:download url:r.response.URL];
+}
+- (void)webView:(WKWebView*)wv navigationAction:(WKNavigationAction*)a didBecomeDownload:(WKDownload*)download {
+    [self adopt:download url:a.request.URL];
 }
 - (void)webView:(WKWebView*)wv didCommitNavigation:(WKNavigation*)nav {
     if (tab && nav != tab->initialNav) tab->onCommit();
@@ -453,6 +472,39 @@ static void showTab(MacTab* t, bool background) {
 }
 @end
 
+@implementation AnoaDownloads
+- (void)download:(WKDownload*)download decideDestinationUsingResponse:(NSURLResponse*)response suggestedFilename:(NSString*)name
+    completionHandler:(void (^)(NSURL*))done {
+    Download* d = gBrowser.downloadFor((__bridge void*)download);
+    std::string path = gBrowser.downloadPath(str(name));
+    [NSFileManager.defaultManager createDirectoryAtPath:[ns(path) stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+    if (d) {
+        d->suggested = str(name);
+        d->path = path;
+        if (response.expectedContentLength > 0) d->total = response.expectedContentLength;
+        gBrowser.downloadUpdated(*d);
+    }
+    done([NSURL fileURLWithPath:ns(path)]);
+}
+- (void)downloadDidFinish:(WKDownload*)download {
+    if (Download* d = gBrowser.downloadFor((__bridge void*)download)) {
+        NSDictionary* attrs = [NSFileManager.defaultManager attributesOfItemAtPath:ns(d->path) error:nil];
+        d->received = attrs ? [attrs fileSize] : d->total;
+        if (d->total <= 0) d->total = d->received;
+        d->state = "completed";
+        gBrowser.downloadUpdated(*d);
+    }
+    [self.active removeObject:download];
+}
+- (void)download:(WKDownload*)download didFailWithError:(NSError*)error resumeData:(NSData*)resumeData {
+    if (Download* d = gBrowser.downloadFor((__bridge void*)download)) {
+        d->state = error.code == NSURLErrorCancelled ? "cancelled" : "interrupted";
+        gBrowser.downloadUpdated(*d);
+    }
+    [self.active removeObject:download];
+}
+@end
+
 // ---------------- App ----------------
 
 @interface AnoaApp : NSObject <NSApplicationDelegate>
@@ -506,6 +558,8 @@ void init() {
     NSApp.delegate = gApp;
     gRouter = [AnoaRouter new];
     gRouter.registered = [NSMapTable weakToStrongObjectsMapTable];
+    gDownloads = [AnoaDownloads new];
+    gDownloads.active = [NSMutableArray array];
     buildMenu();
 }
 
@@ -542,6 +596,8 @@ void* createStore(bool persistent, const std::string& profileDir) {
 }
 
 void destroyStore(void* store) { if (store) CFBridgingRelease(store); }
+
+void cancelDownload(void* handle) { [(__bridge WKDownload*)handle cancel:nil]; }
 
 static WKHTTPCookieStore* jar(BrowserContext* ctx) { return ((__bridge WKWebsiteDataStore*)ctx->store).httpCookieStore; }
 

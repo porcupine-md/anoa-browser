@@ -128,6 +128,44 @@ void Browser::emit(Tab* t, const std::string& method, json params) {
             if (s->tabId == t->id && (!gated || s->runtime)) c->event(method, params, sid);
 }
 
+Download& Browser::downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle) {
+    Download d;
+    d.url = url;
+    d.suggested = suggested.empty() ? "download" : suggested;
+    d.frameId = t ? t->id : "";
+    d.handle = handle;
+    downloads.push_back(d);
+    for (auto& [_, c] : conns)
+        c->event("Browser.downloadWillBegin", {{"frameId", d.frameId}, {"guid", d.guid}, {"url", url}, {"suggestedFilename", d.suggested}});
+    return downloads.back();
+}
+
+Download* Browser::downloadFor(void* handle) {
+    for (auto& d : downloads) if (d.handle == handle) return &d;
+    return nullptr;
+}
+
+void Browser::downloadUpdated(Download& d) {
+    if (d.state != "in_progress") d.handle = nullptr;
+    for (auto& [_, c] : conns)
+        c->event("Browser.downloadProgress", {{"guid", d.guid}, {"totalBytes", d.total}, {"receivedBytes", d.received},
+                                              {"state", d.state == "in_progress" ? "inProgress" : d.state == "completed" ? "completed" : "canceled"}});
+}
+
+std::string Browser::downloadPath(const std::string& suggested) {
+    std::string name = suggested;
+    for (auto& ch : name) if (ch == '/' || ch == '\\') ch = '_';
+    if (name.empty() || name == "." || name == "..") name = "download";
+    std::string dir = downloadDir;
+    if (dir.empty()) { const char* home = getenv("HOME"); dir = std::string(home ? home : ".") + "/Downloads"; }
+    auto exists = [](const std::string& p) { std::ifstream f(p); return f.good(); };
+    std::string base = name, ext;
+    if (auto dot = name.rfind('.'); dot != std::string::npos && dot > 0) { base = name.substr(0, dot); ext = name.substr(dot); }
+    std::string path = dir + "/" + name;
+    for (int i = 1; exists(path); i++) path = dir + "/" + base + " (" + std::to_string(i) + ")" + ext;   // a collision renames, like browsers do
+    return path;
+}
+
 void Browser::infoChanged(Tab* t) {
     for (auto& [_, c] : conns)
         if (c->discover) c->event("Target.targetInfoChanged", {{"targetInfo", t->targetInfo()}});
@@ -403,7 +441,21 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
         for (auto& [id, _] : gBrowser.contexts) ids.push_back(id);
         return ok({{"browserContextIds", ids}, {"defaultBrowserContextId", gBrowser.defaultCtx->id}});
     }
-    if (method == "Anoa.getDownloads") return ok({{"downloads", json::array()}});   // filled in by the download support
+    if (method == "Anoa.getDownloads") {
+        json list = json::array();
+        for (auto& d : gBrowser.downloads)
+            list.push_back({{"guid", d.guid}, {"url", d.url}, {"path", d.path}, {"state", d.state}, {"received", d.received}, {"total", d.total}});
+        return ok({{"downloads", list}});
+    }
+    if (method == "Browser.setDownloadBehavior" || method == "Page.setDownloadBehavior") {
+        if (p.contains("downloadPath")) gBrowser.downloadDir = p["downloadPath"].get<std::string>();
+        return ok();
+    }
+    if (method == "Browser.cancelDownload") {
+        for (auto& d : gBrowser.downloads)
+            if (d.guid == p.value("guid", "") && d.handle) platform::cancelDownload(d.handle);
+        return ok();
+    }
     if (method == "Runtime.runIfWaitingForDebugger") {
         if (s->waiting) { s->waiting = false; if (st) st->release(); }
         return ok();
@@ -541,18 +593,43 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Page.captureScreenshot") {
         auto fmt = p.value("format", "png");
         int quality = p.value("quality", 80);
-        auto shot = [t, fmt, quality, r](ViewRect rc, double scale) {
-            t->screenshot(rc, scale, fmt, quality, [r](bool okk, std::string data) {
-                if (okk) r(Result::Ok({{"data", data}})); else r(Result::Err(data));
+        bool beyond = p.value("captureBeyondViewport", false);
+        json clip = p.contains("clip") ? p["clip"] : json();
+        std::string tid = t->id;
+        // Clip is in document coordinates, snapshots in viewport coordinates. Anything outside the viewport
+        // (full page) is captured by growing the viewport to the content for the length of the snapshot.
+        return t->call(0, "({ sx: scrollX, sy: scrollY, vw: innerWidth, vh: innerHeight, cw: Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0), "
+                          "ch: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) })",
+                       json::object(), std::nullopt, [tid, fmt, quality, beyond, clip, r](Result m) {
+            Tab* t = gBrowser.tab(tid);
+            if (!t) return r(Result::Err("Target closed"));
+            auto v = m.ok ? m.value : json::object();
+            double sx = v.value("sx", 0.0), sy = v.value("sy", 0.0), vw = v.value("vw", 0.0), vh = v.value("vh", 0.0), ch = v.value("ch", 0.0);
+            ViewRect doc = clip.is_object() ? ViewRect{clip.value("x", 0.0), clip.value("y", 0.0), clip.value("width", 0.0), clip.value("height", 0.0)}
+                         : beyond ? ViewRect{0, 0, vw, ch} : ViewRect{sx, sy, vw, vh};
+            double scale = clip.is_object() ? clip.value("scale", 1.0) : 1.0;
+            auto done = [r](bool ok, std::string data) { ok ? r(Result::Ok({{"data", data}})) : r(Result::Err(data)); };
+            bool fits = doc.y - sy >= 0 && doc.y - sy + doc.h <= vh + 0.5 && doc.x - sx >= 0 && doc.x - sx + doc.w <= vw + 0.5;
+            if (fits || !beyond || vw <= 0) {
+                ViewRect rc{doc.x - sx, doc.y - sy, doc.w, doc.h};
+                if (!clip.is_object() && !beyond) rc = ViewRect{};
+                return t->screenshot(rc, scale, fmt, quality, done);
+            }
+            // ponytail: capped at 16384 CSS px tall; tile the capture if longer pages matter.
+            double h = std::min(std::max(doc.y + doc.h, vh), 16384.0), w = std::max(doc.x + doc.w, vw);
+            t->setViewport(w, h);
+            t->call(0, "(scrollTo(0, 0), new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => ({})))", json::object(), std::nullopt,
+                    [tid, doc, scale, fmt, quality, vw, vh, sx, sy, done](Result) {
+                Tab* t = gBrowser.tab(tid);
+                if (!t) return done(false, "Target closed");
+                t->screenshot(ViewRect{doc.x, doc.y, doc.w, std::min(doc.h, 16384.0 - doc.y)}, scale, fmt, quality, [tid, vw, vh, sx, sy, done](bool ok, std::string data) {
+                    if (Tab* t = gBrowser.tab(tid)) {
+                        t->setViewport(vw, vh);
+                        t->evalJS(0, "scrollTo(" + std::to_string(sx) + ", " + std::to_string(sy) + ")");
+                    }
+                    done(ok, data);
+                });
             });
-        };
-        if (!p.contains("clip")) return shot(ViewRect{}, 1);
-        // Clip is in document coordinates; snapshots are in viewport coordinates.
-        // ponytail: areas outside the viewport (full page) are not rendered; resize-and-capture would fix it.
-        json clip = p["clip"];
-        return t->call(0, "({ x: scrollX, y: scrollY })", json::object(), std::nullopt, [clip, shot](Result res) {
-            double sx = res.ok ? res.value.value("x", 0.0) : 0, sy = res.ok ? res.value.value("y", 0.0) : 0;
-            shot(ViewRect{clip.value("x", 0.0) - sx, clip.value("y", 0.0) - sy, clip.value("width", 0.0), clip.value("height", 0.0)}, clip.value("scale", 1.0));
         });
     }
     if (method == "Page.printToPDF") {

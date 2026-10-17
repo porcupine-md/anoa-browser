@@ -19,6 +19,13 @@ struct Cookie {
 
 struct HistoryItem { std::string url, title; };
 
+struct Download {
+    std::string guid = newId(), url, path, suggested, frameId;
+    std::string state = "in_progress";   // in_progress | completed | cancelled | interrupted
+    double received = 0, total = 0;
+    void* handle = nullptr;   // platform download object (weak)
+};
+
 struct ViewRect { double x = 0, y = 0, w = 0, h = 0; };
 
 struct BrowserContext {
@@ -165,6 +172,8 @@ public:
     std::unique_ptr<BrowserContext> defaultCtx = std::make_unique<BrowserContext>();
     std::map<std::string, std::unique_ptr<BrowserContext>> contexts;
     std::map<std::string, std::pair<std::string, size_t>> streams;   // IO domain
+    std::vector<Download> downloads;
+    std::string downloadDir;   // --download-dir (default: ~/Downloads)
     int ctxSeq = 0;
     int tabSeq = 0;
     std::string activeTab;   // tab id of the active tab (what agent commands act on by default)
@@ -191,6 +200,11 @@ public:
     Tab* activeTabPtr();
     void emit(Tab* t, const std::string& method, json params);
     void infoChanged(Tab* t);
+    // Downloads: the platform reports, the browser records and tells CDP clients (Browser.download*).
+    Download& downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle);
+    Download* downloadFor(void* handle);
+    void downloadUpdated(Download& d);
+    std::string downloadPath(const std::string& suggested);   // a free path in downloadDir
 };
 
 extern Browser gBrowser;
@@ -210,6 +224,7 @@ void destroyStore(void* store);
 void getCookies(BrowserContext* ctx, std::function<void(std::vector<Cookie>)> cb);
 void setCookies(BrowserContext* ctx, const std::vector<Cookie>& c, std::function<void()> cb);
 void deleteCookies(BrowserContext* ctx, const std::vector<Cookie>& c, std::function<void()> cb);
+void cancelDownload(void* handle);
 }  // namespace platform
 
 std::string netErrorText(long code, const std::string& domain);

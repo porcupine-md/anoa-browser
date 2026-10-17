@@ -61,6 +61,7 @@ Prints `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>` (same l
 | `--remote-allow-origins=a,b\|*` | allow WebSocket connections that send an `Origin` header |
 | `--user-data-dir=PATH` | separate persistent profile |
 | `--headless` (also `--headless=new`) | no visible window, no Dock icon, never steals focus |
+| `--download-dir=PATH` | where downloads land (default `~/Downloads`) |
 | `--auth-token=<secret\|auto>` | require `Authorization: Bearer <secret>` (or `?token=`) on `/json`, WebSocket and MCP; `auto` generates and prints one |
 
 `ANOA_DEBUG=1` logs CDP traffic to stderr (macOS/Linux).
@@ -110,10 +111,13 @@ scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods rep
 
 ## Known limits
 
-- No request interception (Fetch / `setRequestInterception`); only main-document network events.
-- `networkidle` fires right after `load`; full-page screenshots only capture the viewport.
+- No request interception (Fetch / `setRequestInterception`); only main-document network events over CDP (the
+  agent `network` command also sees subresources, recorded in the page).
+- `networkidle` (CDP lifecycle) fires right after `load`; the agent `wait --network-idle` tracks fetch/XHR.
+- Full-page screenshots grow the viewport to the page (capped at 16384 px tall).
+- `set offline` / `set headers` are partial on WebKit: offline cuts fetch, XHR and WebSocket in the page; headers apply
+  to navigations, not subresources.
 - Main frame only (no iframe / worker targets); no Debugger / Profiler / HeapProfiler / Tracing.
-- Downloads are cancelled.
 - Linux: popups share the opener's content manager, so their console/binding messages are attributed to the opener.
 - Windows: CDP is WebView2's own; `Target.createTarget` cannot open new windows.
 - macOS uses one WebKit SPI (`_windowOcclusionDetectionEnabled`) so covered windows keep rendering.
