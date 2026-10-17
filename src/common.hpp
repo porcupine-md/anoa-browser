@@ -59,6 +59,24 @@ inline std::string base64(const std::string& in) {
     return o;
 }
 
+inline std::string unbase64(const std::string& in) {
+    std::string o;
+    int val = 0, bits = -8;
+    for (unsigned char c : in) {
+        int d;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '+') d = 62;
+        else if (c == '/') d = 63;
+        else continue;
+        val = (val << 6) | d;
+        bits += 6;
+        if (bits >= 0) { o += (char)((val >> bits) & 0xff); bits -= 8; }
+    }
+    return o;
+}
+
 inline std::string jsString(const std::string& s) { return json(s).dump(); }
 
 inline bool startsWith(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }

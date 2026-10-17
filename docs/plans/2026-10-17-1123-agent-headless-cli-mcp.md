@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: in progress — Phase 0 done (2026-10-17)
+- Status: in progress — Phases 0, 1, 2 done (2026-10-17)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -125,6 +125,12 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
   `screenshot`, `pdf`, `status`, `close`, `exec`.
 - `help`, `skills get core|commands` (text adapted from anoa-browser).
 - **Done when:** the core subset of `tests/e2e/agent_cli.test.js` passes against anoa-engine on macOS + Linux.
+- **Result (done):** all 32 verbs ported (`src/agent/cli.cpp`), help + skills, tab registry (t1, names, active tab),
+  `--isolated` / `--profile`, dialog auto-answer when no client handles dialogs, page-side emulation (offline, geo,
+  colour scheme on Linux), extra navigation headers, history moves answering on commit. The **full** anoa-browser
+  agent suite (`test/agent_cli.test.mjs`, 54 tests) passes on macOS and Linux. Adapted: binary name in messages,
+  terminal-viewer flags, the exec timing assertion (attach is ~5 ms here), and an http subresource that WebKit blocks as
+  mixed content.
 
 ### Phase 2 — MCP
 - Port the tool table + `argvFor`; JSON-RPC server; `/mcp` HTTP route; `anoa-engine mcp` stdio (attach or start
@@ -132,6 +138,9 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
 - Skill exposed as MCP resource/prompt; `initialize.instructions` carries the short guide.
 - **Done when:** ported `mcp.test.js` + `mcp_parity.test.js` pass (every CLI form reachable over MCP with the same
   answer), and `claude mcp add anoa -- anoa-engine mcp` works end to end.
+- **Result (done):** `src/mcp/` (tool table, argv mapping, JSON-RPC, `/mcp`, `anoa-engine mcp` stdio with in-process
+  browser or attach), `/setup`, Origin check, `--embed-origin`. Ported `mcp.test.js` + `mcp_parity.test.js` pass
+  59/59; `test/mcp_stdio.mjs` covers both stdio modes. macOS + Linux.
 
 ### Phase 3 — Remaining verbs + engine gaps
 - `tab *` (with names), `find role|text|selector`, `upload`, `scroll`, `mouse *`, `cookies *`, `storage *`,

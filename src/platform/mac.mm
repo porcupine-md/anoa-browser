@@ -136,6 +136,7 @@ public:
         if (!url) return onFail("net::ERR_INVALID_URL", false);
         NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:url];
         if (!referrer.empty()) [req setValue:ns(referrer) forHTTPHeaderField:@"Referer"];
+        for (auto& [k, v] : extraHeaders.items()) if (v.is_string()) [req setValue:ns(v.get<std::string>()) forHTTPHeaderField:ns(k)];
         WKNavigation* nav = [webView loadRequest:req];
         // The very first about:blank is silent, like Chrome's initial document.
         if (firstLoad && u == "about:blank") initialNav = nav;
@@ -286,6 +287,7 @@ public:
     void setColorScheme(const std::string& s) override {
         webView.appearance = s == "dark" ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : s == "light" ? [NSAppearance appearanceNamed:NSAppearanceNameAqua] : nil;
     }
+    bool nativeColorScheme() override { return true; }
     void setJSEnabled(bool on) override { webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = on; }
     void close() override { [window close]; }
     json bounds() override {
@@ -415,11 +417,13 @@ static void showTab(MacTab* t, bool background) {
 }
 - (void)webViewDidClose:(WKWebView*)wv { if (tab) [tab->window close]; }
 - (void)dialog:(NSString*)type message:(NSString*)msg default:(NSString*)def reply:(void (^)(BOOL, NSString*))reply {
-    if (gBrowser.isAttached(tab)) {
+    if (gBrowser.wantsDialogs(tab)) {
         tab->onDialog(str(type), str(msg), str(def), [reply](bool ok, std::string text) { reply(ok, ns(text)); });
         return;
     }
-    if (gBrowser.headless) return reply(NO, nil);   // nobody can see it: dismiss
+    // Driven but nobody handles dialogs (agent commands), or nobody can see one: answer it so the page
+    // never blocks — confirm is accepted, prompt gets its default.
+    if (gBrowser.headless || gBrowser.isAttached(tab)) return reply(YES, def);
     NSAlert* a = [NSAlert new];
     a.messageText = msg;
     [a addButtonWithTitle:@"OK"];
@@ -519,6 +523,7 @@ void post(std::function<void()> fn) {
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background) {
     auto* t = new MacTab(ctx, nil);
     t->startURL = url;
+    t->background = background;
     showTab(t, background);
     gBrowser.added(t, false);
     return t;
@@ -578,8 +583,9 @@ void setCookies(BrowserContext* ctx, const std::vector<Cookie>& list, std::funct
     dispatch_group_notify(g, dispatch_get_main_queue(), ^{ cb(); });
 }
 
-void deleteCookies(BrowserContext* ctx, const std::vector<Cookie>& list, std::function<void()> cb) {
+void deleteCookies(BrowserContext* ctx, const std::vector<Cookie>& doomed, std::function<void()> cb) {
     WKHTTPCookieStore* j = jar(ctx);
+    std::vector<Cookie> list = doomed;   // the block runs after the caller's vector is gone
     [j getAllCookies:^(NSArray<NSHTTPCookie*>* all) {
         dispatch_group_t g = dispatch_group_create();
         for (NSHTTPCookie* c in all) {

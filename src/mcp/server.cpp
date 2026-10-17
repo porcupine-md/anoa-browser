@@ -1,0 +1,220 @@
+// Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
+//
+// MCP JSON-RPC server (from anoa-browser src/mcp/mcp_server.cpp) plus the stdio door.
+
+#include <unistd.h>
+
+#include <fstream>
+#include <iostream>
+#include <thread>
+
+#include "../agent/cli.hpp"
+#include "../agent/transport.hpp"
+#include "../browser.hpp"
+#include "mcp.hpp"
+
+int startServer(int port);
+
+namespace {
+
+enum RpcError { ParseError = -32700, InvalidRequest = -32600, MethodNotFound = -32601, InvalidParams = -32602, ServerError = -32000 };
+
+json errorReply(const json& id, int code, const std::string& message) {
+    return {{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", message}}}};
+}
+json resultReply(const json& id, const json& result) { return {{"jsonrpc", "2.0"}, {"id", id}, {"result", result}}; }
+
+/// A failed command is a result the model should read, not a protocol error.
+json toolContent(const std::string& text, bool isError = false) {
+    json r = {{"content", json::array({{{"type", "text"}, {"text", text}}})}};
+    if (isError) r["isError"] = true;
+    return r;
+}
+
+std::string trim(std::string s) {
+    while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back();
+    while (!s.empty() && isspace((unsigned char)s.front())) s.erase(0, 1);
+    return s;
+}
+
+const char* kInstructions =
+    "A real browser that outlives these calls. snapshot returns refs like @e2 that later calls target; clicks are hit-tested, "
+    "so a button under a banner is reported rather than clicked through. Emulation set with browser_set belongs to the tab and "
+    "persists. Before driving a page, read the workflow once: browser_skills with what=core (what=commands is the full "
+    "reference). It is written for the CLI; each `anoa-engine <verb>` in it is the tool browser_<verb> here.";
+
+}  // namespace
+
+McpServer::McpServer(Connect connect, std::string host, int port) : connect_(std::move(connect)), host_(std::move(host)), port_(port) {}
+
+std::string McpServer::handle(const std::string& body, int* httpStatus) {
+    auto status = [&](int c) { if (httpStatus) *httpStatus = c; };
+    auto req = json::parse(body, nullptr, false);
+    if (!req.is_object()) { status(400); return errorReply(nullptr, ParseError, "parse error").dump(); }
+    bool note = false;
+    json reply = dispatch(req, &note);
+    if (note) { status(202); return ""; }
+    status(200);
+    return reply.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+json McpServer::dispatch(const json& req, bool* isNotification) {
+    std::string method = req.value("method", "");
+    json id = req.contains("id") ? req["id"] : json(nullptr);
+    *isNotification = !req.contains("id");
+    if (method.empty()) return errorReply(id, InvalidRequest, "no method");
+    if (method == "initialize")
+        return resultReply(id, {{"protocolVersion", protocolVersion()},
+                                {"capabilities", {{"tools", json::object()}, {"resources", json::object()}, {"prompts", json::object()}}},
+                                {"serverInfo", {{"name", "anoa-engine"}, {"version", kAppVersion}}},
+                                {"instructions", kInstructions}});
+    if (method == "ping") return resultReply(id, json::object());
+    if (startsWith(method, "notifications/")) { *isNotification = true; return json::object(); }
+    if (method == "tools/list") {
+        json list = json::array();
+        for (auto& t : mcpTools()) list.push_back({{"name", t.name}, {"description", t.description}, {"inputSchema", t.inputSchema}});
+        return resultReply(id, {{"tools", list}});
+    }
+    // The workflow guide, for clients that read resources or prompts instead of calling a tool.
+    if (method == "resources/list")
+        return resultReply(id, {{"resources", json::array({{{"uri", "anoa://skills/core"}, {"name", "core"}, {"mimeType", "text/markdown"},
+                                                            {"description", "The workflow: start a browser, snapshot, act by ref."}}})}});
+    if (method == "resources/read") {
+        auto uri = req.value("params", json::object()).value("uri", "");
+        if (uri != "anoa://skills/core") return errorReply(id, InvalidParams, "unknown resource: " + uri);
+        return resultReply(id, {{"contents", json::array({{{"uri", uri}, {"mimeType", "text/markdown"}, {"text", skillText("core")}}})}});
+    }
+    if (method == "prompts/list")
+        return resultReply(id, {{"prompts", json::array({{{"name", "anoa-core"}, {"description", "How to drive this browser."}}})}});
+    if (method == "prompts/get")
+        return resultReply(id, {{"messages", json::array({{{"role", "user"}, {"content", {{"type", "text"}, {"text", skillText("core")}}}}})}});
+    if (method == "tools/call") {
+        std::unique_lock<std::mutex> lk(busy_, std::try_to_lock);
+        if (!lk.owns_lock()) return errorReply(id, ServerError, "another tool call is in flight — this browser runs one at a time");
+        json r = callTool(req.value("params", json::object()));
+        if (r.contains("__rpcError")) return errorReply(id, r["__rpcError"]["code"], r["__rpcError"]["message"]);
+        return resultReply(id, r);
+    }
+    return errorReply(id, MethodNotFound, "unknown method: " + method);
+}
+
+json McpServer::callTool(const json& params) {
+    auto rpcError = [](int code, const std::string& m) { return json{{"__rpcError", {{"code", code}, {"message", m}}}}; };
+    std::string name = params.value("name", "");
+    const McpTool* tool = mcpToolNamed(name);
+    if (!tool) return rpcError(InvalidParams, "unknown tool: " + name);
+    json args = params.value("arguments", json::object());
+    std::vector<std::string> argv;
+    std::string mapError;
+    if (!mcpArgvFor(*tool, args, &argv, &mapError)) return rpcError(InvalidParams, mapError);
+
+    // skills answers out of the binary and never needs the browser.
+    std::string out, err;
+    if (tool->verb == "skills") {
+        if (!argv.empty() && argv[0] != "list") argv.insert(argv.begin(), "get");
+        int rc = agentSessionRun(nullptr, "skills", argv, false, &out, &err);
+        return rc ? toolContent(trim(err), true) : toolContent(trim(out));
+    }
+
+    // A fresh attach per call, like each CLI command: "the active tab" is the tab that is active now.
+    std::string why;
+    auto transport = connect_(&why);
+    if (!transport) return rpcError(ServerError, "cannot reach this browser: " + why);
+    std::unique_ptr<AgentSession, void (*)(AgentSession*)> session(
+        agentSessionOpen(std::move(transport), host_, port_, args.value("tab", ""), &why), agentSessionClose);
+    if (!session) return rpcError(ServerError, "cannot reach this browser: " + why);
+
+    // exec reads a file; an MCP call has none, so the script becomes one for the length of the call.
+    std::string scratch;
+    if (tool->verb == "exec") {
+        char tmpl[] = "/tmp/anoa-exec-XXXXXX";
+        int fd = mkstemp(tmpl);
+        if (fd < 0) return rpcError(ServerError, "no temporary file");
+        std::string script = args.value("script", "");
+        if (write(fd, script.data(), script.size()) != (ssize_t)script.size()) { ::close(fd); return rpcError(ServerError, "cannot write the batch"); }
+        ::close(fd);
+        scratch = tmpl;
+        argv = {scratch};
+    }
+    int rc = agentSessionRun(session.get(), tool->verb, argv, false, &out, &err);
+    if (!scratch.empty()) unlink(scratch.c_str());
+    if (rc != 0) return toolContent(trim(err).empty() ? tool->name + " failed with exit code " + std::to_string(rc) : trim(err), true);
+    return toolContent(trim(out).empty() ? "ok" : trim(out));
+}
+
+// ---------------- stdio ----------------
+
+static void serveStdio(McpServer& server) {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (trim(line).empty()) continue;
+        std::string reply = server.handle(line);
+        if (!reply.empty()) { std::cout << reply << "\n"; std::cout.flush(); }
+    }
+}
+
+int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
+    auto take = [&](const std::string& name, const std::string& fallback) {
+        for (size_t i = 0; i < args.size(); i++) {
+            if (startsWith(args[i], name + "=")) { auto v = args[i].substr(name.size() + 1); args.erase(args.begin() + i); return v; }
+            if (args[i] == name && i + 1 < args.size()) { auto v = args[i + 1]; args.erase(args.begin() + i, args.begin() + i + 2); return v; }
+        }
+        return fallback;
+    };
+    std::string host = take("--host", "127.0.0.1");
+    int port = atoi(take("--port", take("-p", "9222")).c_str());
+    std::string token = take("--token", getenv("ANOA_TOKEN") ? getenv("ANOA_TOKEN") : "");
+    bool attachOnly = false, headed = false;
+    for (auto& a : args) { attachOnly = attachOnly || a == "--attach-only"; headed = headed || a == "--headed"; }
+
+    // A browser is already listening: drive it over its CDP port.
+    {
+        WebSocketTransport probe;
+        std::string why;
+        WebSocketTransport::Error kind = WebSocketTransport::Error::None;
+        bool up = probe.connect(host, port, token, &why, &kind);
+        if (up || kind == WebSocketTransport::Error::Unauthorized || attachOnly) {
+            McpServer server([host, port, token](std::string* why) -> std::unique_ptr<AgentTransport> {
+                auto t = std::make_unique<WebSocketTransport>();
+                if (!t->connect(host, port, token, why)) return nullptr;
+                return t;
+            }, host, port);
+            serveStdio(server);
+            return 0;
+        }
+    }
+
+    // Nothing listening: this process becomes the browser. The CDP/MCP port is opened too, so shell
+    // commands can drive the same browser while the agent does.
+    std::string profile;
+    for (int i = 1; i < argc; i++) if (startsWith(argv[i], "--user-data-dir=")) profile = argv[i] + 16;
+    gBrowser.headless = !headed;
+    gBrowser.authToken = token;
+    platform::init();
+    gBrowser.defaultCtx->store = platform::createStore(true, profile);
+    int bound = startServer(port);
+    gBrowser.port = bound >= 0 ? bound : port;
+    if (bound >= 0) fprintf(stderr, "anoa-engine mcp: browser on 127.0.0.1:%d\n", bound);
+    Tab* first = gBrowser.newTab("about:blank");
+    auto serve = [] {
+        std::thread([] {
+            McpServer server([](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); },
+                             "127.0.0.1", gBrowser.port);
+            serveStdio(server);
+            // The agent host closed stdin: the browser goes with it.
+            platform::post([] { std::_Exit(0); });
+        }).detach();
+    };
+    if (gBrowser.tab(first->id)) serve();
+    else first->whenAnnounced.push_back(serve);
+    platform::run();
+    return 0;
+}
+
+// ---------------- HTTP door (used by server.cpp) ----------------
+
+std::string mcpHttp(const std::string& body, int* status) {
+    static McpServer server([](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); },
+                            "127.0.0.1", gBrowser.port);
+    return server.handle(body, status);
+}

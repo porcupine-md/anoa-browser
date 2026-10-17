@@ -11,6 +11,29 @@ Puppeteer, Playwright (`connectOverCDP`) and other CDP clients drive it like Chr
 
 One binary per platform, C++20. The only third-party code is `third_party/json.hpp` (nlohmann/json, MIT, header-only).
 
+## For agents: CLI and MCP
+
+```sh
+anoa-engine --headless --port 9222 &   # start once, leave it running
+anoa-engine open example.com           # then one command per action
+anoa-engine snapshot -i                # interactive elements with refs (@e1, @e2, …)
+anoa-engine click @e2
+anoa-engine get text
+anoa-engine skills get core            # the full workflow, from the binary itself
+```
+
+Every command attaches to the running browser, does one thing and exits; the page, cookies and scroll
+position survive between commands. Same verbs, flags, output and exit codes as
+[anoa-browser](https://github.com/porcupine-md/anoa-browser) (0 ok · 1 failed · 2 usage · 3 no browser).
+`anoa-engine help` lists them all.
+
+MCP — the same commands as tools named `browser_*`:
+
+```sh
+claude mcp add anoa -- anoa-engine mcp     # stdio: attaches to a browser on 9222, or starts a headless one
+curl -X POST http://127.0.0.1:9222/mcp ...  # Streamable HTTP on a running browser
+```
+
 ## Build
 
 ```sh
@@ -60,6 +83,9 @@ src/js.hpp                    in-page runtime (RemoteObjects, DOM helpers, hooks
 src/server.cpp                HTTP + WebSocket endpoint (POSIX)
 src/ws.hpp                    WebSocket framing shared by server and client
 src/agent/transport.*         how agent commands reach a browser: WebSocket (CLI) or in-process (MCP)
+src/agent/cli.cpp, help.cpp   agent commands, help and skills (ported from anoa-browser)
+src/agent/agent_script.hpp    in-page helper behind refs, recorders and waits (from anoa-browser)
+src/mcp/                      MCP tool table, JSON-RPC server, stdio and HTTP doors
 src/platform/mac.mm           AppKit + WKWebView
 src/platform/gtk.cpp          GTK3 + WebKitGTK
 src/platform/win.cpp          Win32 + WebView2
@@ -95,7 +121,13 @@ scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods rep
 ## Test
 
 ```sh
-cd test && npm install && node transport.mjs && node smoke.mjs && node playwright.mjs   # ANOA_BIN=... to override; ANOA_HEADLESS=1 for headless
+cd test && npm install
+node transport.mjs                              # agent transports + auth
+node --test agent_cli.test.mjs                  # agent CLI (ported anoa-browser suite)
+npx vitest run                                  # MCP over HTTP + CLI/MCP parity (ported)
+node mcp_stdio.mjs                              # MCP over stdio
+node smoke.mjs && node playwright.mjs           # CDP with Puppeteer / Playwright
+# ANOA_BIN=... overrides the binary; ANOA_HEADLESS=1 runs smoke/playwright headless
 
 # Linux under Xvfb (from the repo root)
 docker build -f test/linux.Dockerfile -t anoa-linux . && docker run --rm anoa-linux

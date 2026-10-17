@@ -15,14 +15,19 @@ std::string Tab::origin() {
 
 json Tab::targetInfo() {
     json o = {{"targetId", id}, {"type", "page"}, {"title", title()}, {"url", urlString()},
-              {"attached", gBrowser.isAttached(this)}, {"canAccessOpener", false}, {"browserContextId", ctx->id}};
+              {"attached", gBrowser.isAttached(this)}, {"canAccessOpener", false}, {"browserContextId", ctx->id},
+              {"anoaTabId", tabId}, {"anoaActive", gBrowser.activeTab == id}};
+    if (!tabName.empty()) o["anoaTabName"] = tabName;
     if (!openerId.empty()) o["openerId"] = openerId;
     return o;
 }
 
 json Tab::listJSON(const std::string& host) {
-    return {{"description", ""}, {"devtoolsFrontendUrl", ""}, {"id", id}, {"title", title()}, {"type", "page"},
-            {"url", urlString()}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/page/" + id}};
+    json o = {{"description", ""}, {"devtoolsFrontendUrl", ""}, {"id", id}, {"title", title()}, {"type", "page"},
+              {"url", urlString()}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/page/" + id},
+              {"anoaTabId", tabId}, {"anoaActive", gBrowser.activeTab == id}};
+    if (!tabName.empty()) o["anoaTabName"] = tabName;
+    return o;
 }
 
 json Tab::frameInfo() {
@@ -53,6 +58,7 @@ int Tab::ensureWorld(const std::string& name) {
 
 std::vector<std::pair<std::string, int>> Tab::allScripts() {
     std::vector<std::pair<std::string, int>> v{{std::string(kRuntimeJS) + kPageHooksJS, 0}};
+    if (!emulation.empty()) v.push_back({emulationJS(emulation.dump()), 0});
     for (auto& b : bindings) v.push_back({bindingJS(b.name, worldNames[b.world]), b.world});
     for (auto& s : scripts) v.push_back({s.source, s.world});
     return v;
@@ -81,6 +87,13 @@ void Tab::call(int w, const std::string& expr, json params, std::optional<std::s
     });
 }
 
+void Tab::setEmulation(const std::string& key, const json& value) {
+    if (value.is_null() || (value.is_boolean() && !value.get<bool>()) || (value.is_string() && value.get<std::string>().empty())) emulation.erase(key);
+    else emulation[key] = value;
+    applyScripts();
+    evalJS(0, emulationJS(emulation.dump()));   // the current document too, not just the next one
+}
+
 void Tab::navigate(const std::string& u, const std::string& referrer, std::function<void(json)> reply) {
     auto cur = url();
     auto hash = u.find('#');
@@ -99,6 +112,15 @@ void Tab::navigate(const std::string& u, const std::string& referrer, std::funct
         reply(r);
     };
     load(u, referrer);
+}
+
+void Tab::navigateBy(std::function<void()> start, std::function<void(json)> reply) {
+    if (navReply) { auto r = navReply; navReply = nullptr; r("net::ERR_ABORTED"); }
+    pendingLoaderId = newId();
+    awaitingStart = true;
+    ownsLoad = false;
+    navReply = [reply](std::optional<std::string> err) { reply(err ? json{{"errorText", *err}} : json::object()); };
+    start();
 }
 
 void Tab::start() {
@@ -126,6 +148,7 @@ void Tab::domContentLoaded() {
 // ---- platform events ----
 
 void Tab::onProvisionalStart() {
+    docStatus = 0;
     if (awaitingStart) { awaitingStart = false; ownsLoad = true; loaderId = pendingLoaderId; }
     else { ownsLoad = false; loaderId = newId(); }
     dclFired = false;
@@ -140,6 +163,7 @@ void Tab::onProvisionalStart() {
 
 void Tab::onResponse(int status, const json& headers, const std::string& mime, const std::string& rurl) {
     responded = true;
+    docStatus = status;
     gBrowser.emit(this, "Network.responseReceived", {
         {"requestId", loaderId}, {"loaderId", loaderId}, {"timestamp", mono()}, {"type", "Document"}, {"frameId", id}, {"hasExtraInfo", false},
         {"response", {{"url", rurl.empty() ? urlString() : rurl}, {"status", status}, {"statusText", status == 200 ? "OK" : ""},
@@ -158,6 +182,7 @@ void Tab::onCommit() {
     }
     lifecycle("init");
     lifecycle("commit");
+    if (docStatus) evalJS(0, "window.__anoaDocStatus = " + std::to_string(docStatus));
     gBrowser.infoChanged(this);
 }
 
@@ -201,6 +226,8 @@ void Tab::onMessage(const std::string& world, const std::string& body) {
     } else if (t == "binding") {
         gBrowser.emit(this, "Runtime.bindingCalled", {{"name", b.value("name", "")}, {"payload", b.value("payload", "")}, {"executionContextId", ctxIds[w]}});
     } else if (t == "samedoc") {
+        // A history move within the document never commits; it answers the pending navigateBy here.
+        if (awaitingStart && navReply) { auto r = navReply; navReply = nullptr; awaitingStart = false; r(std::nullopt); }
         gBrowser.emit(this, "Page.navigatedWithinDocument", {{"frameId", id}, {"url", b.value("url", urlString())}, {"navigationType", b.value("type", "historyApi")}});
         gBrowser.infoChanged(this);
     }

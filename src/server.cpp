@@ -18,6 +18,8 @@
 #include "browser.hpp"
 #include "ws.hpp"
 
+std::string mcpHttp(const std::string& body, int* status);
+
 namespace {
 
 struct Client {
@@ -46,7 +48,8 @@ struct Client {
 };
 
 void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
-    const char* reason = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Internal Server Error";
+    const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
+                       : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
     c.writeAll("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " +
                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
     c.close();
@@ -132,6 +135,19 @@ void serve(int fd) {
     // DNS-rebinding guard, same rule as Chrome.
     if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
 
+    // /setup: how to connect, for someone holding only the address. Public, and carries no secret.
+    if (path == "/setup") {
+        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa-engine</title><style>body{font:15px/1.5 system-ui;max-width:42em;margin:2em auto;padding:0 1em}code,pre{background:#f3f3f3;border-radius:4px;padding:.1em .3em}</style>"
+                         "<h1>anoa-engine</h1><p>A browser driven over the Chrome DevTools Protocol, a CLI and MCP.</p>"
+                         "<h2>CLI</h2><pre>anoa-engine open example.com --host " + host + " --token &lt;token&gt;\nanoa-engine snapshot -i\nanoa-engine click @e2</pre>"
+                         "<h2>MCP</h2><p>POST JSON-RPC to <code>/mcp</code> on this address (Streamable HTTP), or run <code>anoa-engine mcp</code> for stdio.</p>"
+                         "<h2>CDP</h2><p><code>/json/version</code> lists the WebSocket endpoint for Puppeteer, Playwright and other clients.</p>"
+                         "<p>When the browser was started with <code>--auth-token</code>, send <code>Authorization: Bearer &lt;token&gt;</code> or <code>?token=</code>; the token is in the browser's log.</p>",
+                "text/html; charset=utf-8");
+        ::close(fd);
+        return;
+    }
+
     // --auth-token: "Authorization: Bearer <token>" or "?token=<token>" on every request.
     if (!gBrowser.authToken.empty()) {
         std::string given = h["authorization"];
@@ -142,7 +158,31 @@ void serve(int fd) {
             if (startsWith(kv, "token=")) given = kv.substr(6);
             p = q == std::string::npos ? query.size() : q + 1;
         }
-        if (given != gBrowser.authToken) { respond(*c, 401, "Unauthorized", "text/plain"); ::close(fd); return; }
+        if (given != gBrowser.authToken) {
+            if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: send the --auth-token as a Bearer token"}})");
+            else respond(*c, 401, "Unauthorized", "text/plain");
+            ::close(fd);
+            return;
+        }
+    }
+
+    // MCP over Streamable HTTP: one JSON-RPC message per POST, answered with JSON (no SSE).
+    if (path == "/mcp") {
+        if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); ::close(fd); return; }
+        // A web page must not drive the browser: only trusted origins (or none, as from a CLI) get through.
+        if (h.count("origin") && !gBrowser.allowOrigins.count("*") && !gBrowser.allowOrigins.count(h["origin"])) {
+            respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed: " + h["origin"]}}}}.dump());
+            ::close(fd);
+            return;
+        }
+        size_t len = h.count("content-length") ? strtoul(h["content-length"].c_str(), nullptr, 10) : 0;
+        if (len > (64u << 20)) { respond(*c, 400, "too large", "text/plain"); ::close(fd); return; }
+        while (buf.size() < len) if (!readMore()) { ::close(fd); return; }
+        int status = 200;
+        std::string reply = mcpHttp(buf.substr(0, len), &status);
+        respond(*c, status, reply);
+        ::close(fd);
+        return;
     }
 
     std::string upgrade = h["upgrade"];

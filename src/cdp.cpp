@@ -37,6 +37,9 @@ Tab* Browser::newTab(const std::string& url, BrowserContext* ctx, bool backgroun
 
 void Browser::added(Tab* t, bool popup) {
     tabs.emplace_back(t);
+    t->tabId = "t" + std::to_string(++tabSeq);
+    // A tab opened by the page (window.open) stays in the background, like anoa-browser.
+    if (activeTab.empty() || (!popup && !t->background)) activeTab = t->id;
     t->ctxIds[0] = nextCtx();   // the initial empty document already has a main-world context
     t->applyScripts();
     for (auto& [_, c] : conns) {
@@ -63,10 +66,27 @@ void Browser::removed(Tab* t) {
         if (c->discover) c->event("Target.targetDestroyed", {{"targetId", tid}});
     }
     for (int cid : drop) conns[cid]->close();
+    BrowserContext* isolated = t->ctx && t->ctx->ownedByTab ? t->ctx : nullptr;
     for (auto it = tabs.begin(); it != tabs.end(); ++it) {
         if (it->get() == t) { tabs.erase(it); break; }
     }
+    if (activeTab == tid) activeTab = tabs.empty() ? "" : tabs.back()->id;
+    if (isolated) {
+        bool used = false;
+        for (auto& o : tabs) used = used || o->ctx == isolated;
+        for (auto it = contexts.begin(); !used && it != contexts.end(); ++it)
+            if (it->second.get() == isolated) { platform::destroyStore(isolated->store); contexts.erase(it); break; }
+    }
 }
+
+bool Browser::wantsDialogs(Tab* t) {
+    for (auto& [_, c] : conns)
+        for (auto& [_, s] : c->sessions)
+            if (s->tabId == t->id && s->pageEnabled) return true;
+    return false;
+}
+
+Tab* Browser::activeTabPtr() { return tab(activeTab); }
 
 Conn* Browser::addConn(std::function<void(const std::string&)> send, std::function<void()> close, const std::string& pageTab) {
     static int seq = 0;
@@ -318,8 +338,29 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
     if (method == "Target.createTarget") {
         auto ctx = gBrowser.context(p.contains("browserContextId") ? p["browserContextId"] : json());
         if (!ctx) return fail("Failed to find browser context");
+        // anoa extensions: a tab name, its own throwaway cookie jar, or a named persistent profile.
+        auto name = p.value("anoaName", ""), profile = p.value("anoaProfile", "");
+        if (!name.empty())
+            for (auto& t : gBrowser.tabs) if (t->tabName == name) return fail("the name " + name + " is already in use");
+        if (p.value("anoaIsolated", false)) {
+            auto c = std::make_unique<BrowserContext>();
+            c->persistent = false;
+            c->ownedByTab = true;
+            c->store = platform::createStore(false, "");
+            ctx = c.get();
+            gBrowser.contexts[c->id] = std::move(c);
+        } else if (!profile.empty()) {
+            auto& slot = gBrowser.profiles[profile];
+            if (!slot) {
+                slot = std::make_unique<BrowserContext>();
+                slot->id = "profile:" + profile;
+                slot->store = platform::createStore(true, "profile:" + profile);
+            }
+            ctx = slot.get();
+        }
         auto u = p.value("url", "");
         auto t = gBrowser.newTab(u.empty() ? "about:blank" : normalizeURL(u), ctx, p.value("background", false));
+        t->tabName = name;
         // Clients expect Target.attachedToTarget before this reply; some platforms announce tabs asynchronously.
         if (gBrowser.tab(t->id)) return ok({{"targetId", t->id}});
         t->whenAnnounced.push_back([r, id = t->id] { r(Result::Ok({{"targetId", id}})); });
@@ -335,6 +376,7 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
     if (method == "Target.activateTarget") {
         auto t = gBrowser.tab(p.value("targetId", ""));
         if (!t) return fail("No target with given id found");
+        gBrowser.activeTab = t->id;
         t->focus();
         return ok();
     }
@@ -361,6 +403,7 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
         for (auto& [id, _] : gBrowser.contexts) ids.push_back(id);
         return ok({{"browserContextIds", ids}, {"defaultBrowserContextId", gBrowser.defaultCtx->id}});
     }
+    if (method == "Anoa.getDownloads") return ok({{"downloads", json::array()}});   // filled in by the download support
     if (method == "Runtime.runIfWaitingForDebugger") {
         if (s->waiting) { s->waiting = false; if (st) st->release(); }
         return ok();
@@ -446,6 +489,8 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Runtime.getHeapUsage") return ok({{"usedSize", 0}, {"totalSize", 0}});
 
     // Page
+    if (method == "Page.enable") { s->pageEnabled = true; return ok(); }
+    if (method == "Page.disable") { s->pageEnabled = false; return ok(); }
     if (method == "Page.getFrameTree") return ok({{"frameTree", {{"frame", t->frameInfo()}, {"childFrames", json::array()}}}});
     if (method == "Page.getResourceTree")
         return ok({{"frameTree", {{"frame", t->frameInfo()}, {"childFrames", json::array()}, {"resources", json::array()}}}});
@@ -454,7 +499,10 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
         if (u.find(':') == std::string::npos) return fail("Cannot navigate to invalid URL");
         return t->navigate(u, p.value("referrer", ""), [r](json v) { r(Result::Ok(v)); });
     }
-    if (method == "Page.reload") { t->reload(p.value("ignoreCache", false)); return ok(); }
+    if (method == "Page.reload") {
+        bool ic = p.value("ignoreCache", false);
+        return t->navigateBy([t, ic] { t->reload(ic); }, [r](json v) { r(Result::Ok(v)); });
+    }
     if (method == "Page.stopLoading") { t->stop(); return ok(); }
     if (method == "Page.getNavigationHistory") {
         int cur = 0;
@@ -469,8 +517,7 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
         auto n = (int)t->history(cur).size();
         int i = p.value("entryId", -1);
         if (i < 0 || i >= n) return fail("No entry with passed id");
-        t->goToHistory(i);
-        return ok();
+        return t->navigateBy([t, i] { t->goToHistory(i); }, [r](json v) { r(Result::Ok(v)); });
     }
     if (method == "Page.addScriptToEvaluateOnNewDocument") {
         auto src = p.value("source", ""), worldName = p.value("worldName", "");
@@ -603,8 +650,26 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Emulation.setUserAgentOverride" || method == "Network.setUserAgentOverride") { t->setUserAgent(p.value("userAgent", "")); return ok(); }
     if (method == "Emulation.setEmulatedMedia") {
         t->setMedia(p.value("media", ""));
-        for (auto& f : p.value("features", json::array()))
-            if (f.value("name", "") == "prefers-color-scheme") t->setColorScheme(f.value("value", ""));
+        for (auto& f : p.value("features", json::array())) {
+            if (f.value("name", "") != "prefers-color-scheme") continue;
+            auto v = f.value("value", "");
+            t->setColorScheme(v);
+            if (!t->nativeColorScheme()) t->setEmulation("scheme", v);
+        }
+        return ok();
+    }
+    if (method == "Emulation.setGeolocationOverride") {
+        if (!p.contains("latitude")) { t->setEmulation("geo", nullptr); return ok(); }
+        t->setEmulation("geo", {{"latitude", p.value("latitude", 0.0)}, {"longitude", p.value("longitude", 0.0)}, {"accuracy", p.value("accuracy", 10.0)}});
+        return ok();
+    }
+    if (method == "Emulation.clearGeolocationOverride") { t->setEmulation("geo", nullptr); return ok(); }
+    if (method == "Network.emulateNetworkConditions" || method == "Network.overrideNetworkState") {
+        t->setEmulation("offline", p.value("offline", false));
+        return ok();
+    }
+    if (method == "Network.setExtraHTTPHeaders") {
+        t->extraHeaders = p.value("headers", json::object());
         return ok();
     }
     if (method == "Emulation.setScriptExecutionDisabled") { t->setJSEnabled(!p.value("value", false)); return ok(); }

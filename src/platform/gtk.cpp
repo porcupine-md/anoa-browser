@@ -154,13 +154,15 @@ public:
             return GTK_WIDGET(p->view);
         }), this);
         g_signal_connect(view, "script-dialog", CB(+[](WebKitWebView*, WebKitScriptDialog* d, GtkTab* t) -> gboolean {
-            if (!gBrowser.isAttached(t)) {
-                if (!gBrowser.headless) return FALSE;   // default GTK dialog
-                webkit_script_dialog_close(d);          // nobody can see it: dismiss
-                return TRUE;
-            }
             const char* types[] = {"alert", "confirm", "prompt", "beforeunload"};
             auto type = webkit_script_dialog_get_dialog_type(d);
+            if (!gBrowser.wantsDialogs(t)) {
+                if (!gBrowser.headless && !gBrowser.isAttached(t)) return FALSE;   // default GTK dialog
+                // Driven but nobody handles dialogs, or nobody can see one: answer so the page never blocks.
+                if (type == WEBKIT_SCRIPT_DIALOG_CONFIRM || type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) webkit_script_dialog_confirm_set_confirmed(d, TRUE);
+                if (type == WEBKIT_SCRIPT_DIALOG_PROMPT) webkit_script_dialog_prompt_set_text(d, webkit_script_dialog_prompt_get_default_text(d));
+                return TRUE;   // handled synchronously: close() is only for dialogs kept with ref()
+            }
             std::string def = type == WEBKIT_SCRIPT_DIALOG_PROMPT ? webkit_script_dialog_prompt_get_default_text(d) : "";
             webkit_script_dialog_ref(d);
             t->onDialog(types[type], webkit_script_dialog_get_message(d), def, [d, type](bool ok, std::string text) {
@@ -239,8 +241,9 @@ public:
         if (firstLoad && u == "about:blank") initialLoading = true;   // silent, like Chrome's initial document
         firstLoad = false;
         WebKitURIRequest* req = webkit_uri_request_new(u.c_str());
-        if (!referrer.empty()) {
-            if (SoupMessageHeaders* h = webkit_uri_request_get_http_headers(req)) soup_message_headers_replace(h, "Referer", referrer.c_str());
+        if (SoupMessageHeaders* h = webkit_uri_request_get_http_headers(req)) {
+            if (!referrer.empty()) soup_message_headers_replace(h, "Referer", referrer.c_str());
+            for (auto& [k, v] : extraHeaders.items()) if (v.is_string()) soup_message_headers_replace(h, k.c_str(), v.get<std::string>().c_str());
         }
         webkit_web_view_load_request(view, req);
         g_object_unref(req);
@@ -520,6 +523,7 @@ void post(std::function<void()> fn) {
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background) {
     auto* t = new GtkTab(ctx, nullptr);
     if (url != "about:blank") t->startURL = url;
+    t->background = background;
     t->show(background);
     t->announced = false;
     t->load("about:blank", "");
@@ -530,7 +534,8 @@ void* createStore(bool persistent, const std::string& profileDir) {
     WebKitWebsiteDataManager* mgr;
     if (!persistent) mgr = webkit_website_data_manager_new_ephemeral();
     else {
-        std::string dir = !profileDir.empty() ? profileDir : std::string(g_get_user_data_dir()) + "/anoa-engine";
+        std::string base = std::string(g_get_user_data_dir()) + "/anoa-engine";
+        std::string dir = startsWith(profileDir, "profile:") ? base + "/profiles/" + profileDir.substr(8) : !profileDir.empty() ? profileDir : base;
         std::string cache = !profileDir.empty() ? profileDir + "/cache" : std::string(g_get_user_cache_dir()) + "/anoa-engine";
         mgr = webkit_website_data_manager_new("base-data-directory", dir.c_str(), "base-cache-directory", cache.c_str(), nullptr);
     }

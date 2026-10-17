@@ -13,5 +13,8 @@
   "dependencies": {
     "playwright-core": "^1.64.1",
     "puppeteer-core": "^25.14.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.7"
   }
 }

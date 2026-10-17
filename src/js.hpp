@@ -173,6 +173,7 @@ if (!globalThis.__wkcdp) (() => {
   };
   R.files = P => {
     const el = nodeOf(P), dt = new DataTransfer();
+    if (!(el instanceof HTMLInputElement) || el.type !== 'file') fail('Node is not a file input element');
     for (const f of P.files) dt.items.add(new File([Uint8Array.from(atob(f.data), c => c.charCodeAt(0))], f.name, { type: f.type }));
     el.files = dt.files;
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -221,6 +222,53 @@ inline const char* kPageHooksJS = R"JS(
 )JS";
 
 // `world` is carried in the message because WebKitGTK does not report the sender's world.
+// Per-tab emulation done in the page (offline, geolocation, and prefers-color-scheme where the platform has
+// no native override). Installed at document start and re-run when a setting changes; `E` is the state.
+inline std::string emulationJS(const std::string& state) {
+    return "(() => { const E = " + state + R"JS(;
+  const st = window.__anoaEmu || (window.__anoaEmu = {});
+  if (!st.installed) {
+    st.installed = true;
+    const of = window.fetch;
+    if (of) window.fetch = function (...a) { return st.offline ? Promise.reject(new TypeError('Failed to fetch')) : of.apply(this, a); };
+    const os = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (...a) {
+      if (!st.offline) return os.apply(this, a);
+      const x = this;
+      setTimeout(() => { x.dispatchEvent(new ProgressEvent('error')); x.dispatchEvent(new ProgressEvent('loadend')); }, 0);
+    };
+    const WS = window.WebSocket;
+    if (WS) {
+      const W = function (...a) { if (st.offline) throw new DOMException('The network is offline', 'NetworkError'); return new WS(...a); };
+      W.prototype = WS.prototype;
+      Object.assign(W, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+      window.WebSocket = W;
+    }
+    try { Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get() { return !st.offline; } }); } catch (e) {}
+    const mm = window.matchMedia.bind(window);
+    window.matchMedia = function (q) {
+      const r = mm(q);
+      if (!st.scheme || !/prefers-color-scheme/.test(q)) return r;
+      const matches = /dark/.test(q) ? st.scheme === 'dark' : /light/.test(q) ? st.scheme === 'light' : r.matches;
+      const noop = () => {};
+      return { matches, media: r.media, onchange: null, addListener: noop, removeListener: noop,
+               addEventListener: noop, removeEventListener: noop, dispatchEvent: () => false };
+    };
+    const g = navigator.geolocation;
+    if (g) {
+      const gc = g.getCurrentPosition.bind(g), wp = g.watchPosition.bind(g);
+      const pos = () => ({ coords: { latitude: st.geo.latitude, longitude: st.geo.longitude, accuracy: st.geo.accuracy || 10,
+                                     altitude: null, altitudeAccuracy: null, heading: null, speed: null }, timestamp: Date.now() });
+      g.getCurrentPosition = (ok, err, o) => st.geo ? void setTimeout(() => ok(pos()), 0) : gc(ok, err, o);
+      g.watchPosition = (ok, err, o) => st.geo ? (setTimeout(() => ok(pos()), 0), 1) : wp(ok, err, o);
+    }
+  }
+  const was = !!st.offline;
+  st.offline = !!E.offline; st.scheme = E.scheme || null; st.geo = E.geo || null;
+  if (was !== st.offline) dispatchEvent(new Event(st.offline ? 'offline' : 'online'));
+})();)JS";
+}
+
 inline std::string bindingJS(const std::string& name, const std::string& world) {
     auto n = jsString(name);
     return "globalThis[" + n + "] = (p) => webkit.messageHandlers.anoa.postMessage(JSON.stringify({ t: 'binding', name: " + n +

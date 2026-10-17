@@ -25,12 +25,14 @@ struct BrowserContext {
     std::string id = newId();
     void* store = nullptr;   // platform data store
     bool persistent = true;
+    bool ownedByTab = false;   // --isolated: destroyed with its tab
 };
 
 class Tab {
 public:
     // ---- identity / CDP state (core) ----
     std::string id = newId();
+    std::string tabId, tabName;   // anoa tab registry: t1, t2, … and an optional alias
     BrowserContext* ctx = nullptr;
     std::string openerId;
     std::vector<std::string> worldNames{""};   // 0 = page world
@@ -42,6 +44,7 @@ public:
 
     std::string loaderId = newId();
     bool dclFired = false, responded = false;
+    int docStatus = 0;   // HTTP status of the current document (0 = unknown)
     // Page.navigate bookkeeping: the reply belongs to the first load that *starts* after the call.
     bool awaitingStart = false, ownsLoad = false;
     std::string pendingLoaderId;
@@ -50,6 +53,9 @@ public:
     int waiters = 0;
     std::string startURL;
     double dsf = 0;   // emulated device scale factor (0 = native)
+    bool background = false;   // opened without becoming the active tab
+    json emulation = json::object();       // page-side emulation state (offline, geo, scheme)
+    json extraHeaders = json::object();    // Network.setExtraHTTPHeaders, applied to navigations
     std::vector<std::function<void()>> whenAnnounced;   // run once the tab is handed to CDP clients
 
     virtual ~Tab() = default;
@@ -81,6 +87,8 @@ public:
     virtual void setUserAgent(const std::string& ua) = 0;
     virtual void setMedia(const std::string& media) = 0;
     virtual void setColorScheme(const std::string& scheme) = 0;
+    /// True when setColorScheme changes CSS natively; otherwise matchMedia is shimmed in the page.
+    virtual bool nativeColorScheme() { return false; }
     virtual void setJSEnabled(bool on) = 0;
     virtual void close() = 0;
     virtual void focus() = 0;
@@ -101,7 +109,10 @@ public:
     int ensureWorld(const std::string& name);
     std::vector<std::pair<std::string, int>> allScripts();   // (source, world) in install order
     void call(int world, const std::string& expr, json params, std::optional<std::string> fallback, Done done);
+    void setEmulation(const std::string& key, const json& value);   // null clears
     void navigate(const std::string& url, const std::string& referrer, std::function<void(json)> reply);
+    /// Run `start` (a history move or reload) and call `reply` once the resulting navigation commits.
+    void navigateBy(std::function<void()> start, std::function<void(json)> reply);
     void start();
     void release();
     double scale() { return dsf > 0 ? dsf : backingScale(); }
@@ -129,6 +140,7 @@ struct Session {
     Conn* conn;
     std::string tabId;   // "" = browser target
     bool runtime = false, waiting = false;
+    bool pageEnabled = false;   // Page.enable: this client handles JavaScript dialogs
 };
 
 struct Conn {
@@ -154,6 +166,9 @@ public:
     std::map<std::string, std::unique_ptr<BrowserContext>> contexts;
     std::map<std::string, std::pair<std::string, size_t>> streams;   // IO domain
     int ctxSeq = 0;
+    int tabSeq = 0;
+    std::string activeTab;   // tab id of the active tab (what agent commands act on by default)
+    std::map<std::string, std::unique_ptr<BrowserContext>> profiles;   // tab new --profile <name>
     std::set<std::string> allowOrigins;
     int port = -1;   // -1 = CDP disabled
     bool headless = false;
@@ -171,6 +186,9 @@ public:
     Conn* addConn(std::function<void(const std::string&)> send, std::function<void()> close, const std::string& pageTab);
     void connClosed(int id);
     bool isAttached(Tab* t);
+    /// Does any client want JavaScript dialogs for this tab? Otherwise they are answered automatically.
+    bool wantsDialogs(Tab* t);
+    Tab* activeTabPtr();
     void emit(Tab* t, const std::string& method, json params);
     void infoChanged(Tab* t);
 };

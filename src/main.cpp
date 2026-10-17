@@ -5,6 +5,11 @@
 #include <csignal>
 #include <cstdlib>
 
+#include <iostream>
+#include <set>
+
+#include "agent/cli.hpp"
+#include "mcp/mcp.hpp"
 #include "browser.hpp"
 
 int startServer(int port);
@@ -12,12 +17,45 @@ void runSelfTest();
 
 int main(int argc, char** argv) {
     gDebug = getenv("ANOA_DEBUG") != nullptr;
+    // Agent commands (`anoa-engine open …`, `anoa-engine --tab t2 get text`) run and exit without
+    // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
+    {
+        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token"};
+        std::vector<std::string> rest;
+        int verbAt = -1;
+        for (int i = 1; i < argc; i++) {
+            std::string a = argv[i];
+            if (verbAt < 0 && valued.count(a) && i + 1 < argc) { rest.push_back(a); rest.push_back(argv[++i]); continue; }
+            if (verbAt < 0 && !startsWith(a, "-") && isAgentCommand(a)) { verbAt = i; continue; }
+            if (verbAt < 0 && !startsWith(a, "-")) {
+                // A url starts a browser; any other bare word is a mistyped command, not a search.
+                if (a.find_first_of(".:/") != std::string::npos || a == "localhost") break;
+                if (a == "mcp") break;
+                fprintf(stderr, "anoa-engine: unknown command '%s' — try: anoa-engine help\n", a.c_str());
+                return 2;
+            }
+            if (verbAt < 0 && (a == "--help" || a == "-h")) return runHelp({}, std::cout, std::cerr);
+            if (verbAt < 0 && (a == "--version" || a == "-v")) { printf("anoa-engine %s\n", kAppVersion); return 0; }
+            rest.push_back(a);
+        }
+        if (verbAt < 0 && argc > 1 && std::string(argv[1]) == "mcp") {
+            signal(SIGPIPE, SIG_IGN);
+            return runMcpStdio(std::vector<std::string>(argv + 2, argv + argc), argc, argv);
+        }
+        if (verbAt > 0) {
+            rest.insert(rest.begin(), argv[verbAt]);
+            signal(SIGPIPE, SIG_IGN);
+            return runAgentCommand(rest);
+        }
+    }
     std::string startURL = "about:blank", profile;
     bool selfTest = false;
     // Chrome-compatible flags; unknown flags are ignored so puppeteer.launch() works.
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (startsWith(a, "--remote-debugging-port=")) gBrowser.port = atoi(a.c_str() + 24);
+        else if (startsWith(a, "--port=")) gBrowser.port = atoi(a.c_str() + 7);
+        else if ((a == "--port" || a == "-p") && i + 1 < argc) gBrowser.port = atoi(argv[++i]);
         else if (a == "--headless" || (startsWith(a, "--headless=") && a != "--headless=false")) gBrowser.headless = true;
         else if (startsWith(a, "--auth-token=")) gBrowser.authToken = a.substr(13);
         else if (a == "--self-test") selfTest = true;
@@ -28,7 +66,8 @@ int main(int argc, char** argv) {
                 gBrowser.allowOrigins.insert(v.substr(p, q == std::string::npos ? q : q - p));
                 p = q == std::string::npos ? q : q + 1;
             }
-        } else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
+        } else if (startsWith(a, "--embed-origin=")) gBrowser.allowOrigins.insert(a.substr(15));
+        else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
         else if (a == "--help" || a == "-h") {
             printf("anoa-engine %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
                    "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n",
