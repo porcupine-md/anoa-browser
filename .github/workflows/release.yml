@@ -45,6 +45,74 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${{ matrix.cmake }}"
           cmake --build build --config Release -j 4
           cp "${{ matrix.bin }}" "${{ matrix.asset }}"
+      # macOS signing, as in anoa-browser: Developer ID + hardened runtime + notarization. Tag pushes refuse to
+      # publish an unsigned macOS binary; manual runs fall back to ad-hoc signing.
+      - name: Require signing secrets on tag pushes
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=""
+          for var in MACOS_CERT_P12_BASE64 APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -z "${!var:-}" ] && missing="$missing $var"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Tag push requires macOS signing secrets, missing:$missing"
+            exit 1
+          fi
+
+      - name: Import signing certificate
+        id: cert
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
+            echo "identity=" >> "$GITHUB_OUTPUT"
+            echo "::warning::macOS signing secrets not set — ad-hoc signing (Gatekeeper will block a downloaded binary)."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KCPASS="$(openssl rand -base64 24)"
+          security create-keychain -p "$KCPASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KCPASS" "$KEYCHAIN"
+          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed s/\"//g)
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "No Developer ID Application identity in the provided .p12"; exit 1; }
+          echo "Signing as: $IDENTITY"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Sign & notarize
+        if: runner.os == 'macOS' && steps.cert.outputs.identity != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          BIN="${{ matrix.asset }}"
+          # WebKit runs pages in its own XPC services, so the host needs no JIT entitlements.
+          codesign --force --timestamp --options runtime --identifier dev.porcupine.anoa-engine \
+            --sign "${{ steps.cert.outputs.identity }}" "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+          # A bare executable cannot be stapled; Gatekeeper looks the ticket up online.
+          ditto -c -k "$BIN" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+
+      - name: Ad-hoc sign (unsigned fallback only)
+        if: runner.os == 'macOS' && steps.cert.outputs.identity == ''
+        run: codesign --force --sign - "${{ matrix.asset }}"
+
       - name: Smoke
         if: runner.os != 'Linux' && !contains(matrix.asset, 'x86_64')
         shell: bash
