@@ -20,6 +20,7 @@
 #include <fstream>
 #include <future>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "WebView2.h"
@@ -61,6 +62,8 @@ struct WinTab {
     ComPtr<ICoreWebView2> wv;
     std::string targetId;
     std::string emuScript;   // Page.addScriptToEvaluateOnNewDocument id of the page-side emulation shim
+    ComPtr<ICoreWebView2ScriptDialogOpeningEventArgs> dialog;   // held for a DevTools client to answer
+    ComPtr<ICoreWebView2Deferral> dialogDeferral;
 };
 
 struct Meta { std::string tabId, name; };
@@ -72,6 +75,7 @@ std::vector<std::unique_ptr<WinTab>> gTabs;   // UI thread only
 std::mutex gMu;                          // guards everything below (read from proxy threads)
 std::map<std::string, Meta> gMeta;       // targetId -> registry entry (tabs we made and popups we saw)
 std::string gActive;                     // targetId of the active tab
+std::map<std::string, int> gPageClients; // targetId -> client sessions that sent Page.enable (they handle dialogs)
 int gTabSeq = 0;
 int gInternalPort = 0, gPort = -1;
 std::string gUpstreamBrowserPath;        // /devtools/browser/<id> of WebView2's own endpoint
@@ -283,7 +287,14 @@ void wireDialogs(WinTab* t) {
     t->wv->get_Settings(&s);
     s->put_AreDefaultScriptDialogsEnabled(FALSE);
     EventRegistrationToken tok;
-    t->wv->add_ScriptDialogOpening(Callback<ICoreWebView2ScriptDialogOpeningEventHandler>([](ICoreWebView2*, ICoreWebView2ScriptDialogOpeningEventArgs* a) -> HRESULT {
+    t->wv->add_ScriptDialogOpening(Callback<ICoreWebView2ScriptDialogOpeningEventHandler>([t](ICoreWebView2*, ICoreWebView2ScriptDialogOpeningEventArgs* a) -> HRESULT {
+        bool handled;
+        { std::lock_guard<std::mutex> lk(gMu); handled = gPageClients[t->targetId] > 0; }
+        if (handled) {   // a DevTools client (Puppeteer, Playwright) answers with Page.handleJavaScriptDialog
+            t->dialog = a;
+            a->GetDeferral(&t->dialogDeferral);
+            return S_OK;
+        }
         COREWEBVIEW2_SCRIPT_DIALOG_KIND kind;
         a->get_Kind(&kind);
         if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT) {
@@ -547,6 +558,7 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
     std::map<std::string, std::string> attachFor; // Target.attachToTarget request id -> targetId
     std::map<std::string, std::string> sessTarget; // sessionId -> targetId
     std::string pageTarget = browserLevel ? "" : upstreamPath.substr(upstreamPath.rfind('/') + 1);
+    std::set<std::string> pageEnabled;   // targets this client enabled the Page domain on
 
     std::thread upstream([&] {
         std::string text;
@@ -632,6 +644,33 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
             if (method == "Target.closeTarget" && closeTargetBlocking(p.value("targetId", ""))) return reply({{"success", true}});
             if (method == "Target.activateTarget") activate(p.value("targetId", ""));
             if (method == "Target.attachToTarget") { std::lock_guard<std::mutex> lk(pmu); attachFor[m["id"].dump()] = p.value("targetId", ""); }
+            std::string sessTargetId = pageTarget;
+            if (m.contains("sessionId")) { std::lock_guard<std::mutex> lk(pmu); sessTargetId = sessTarget[m["sessionId"].get<std::string>()]; }
+            if ((method == "Page.enable" || method == "Page.disable") && !sessTargetId.empty()) {
+                std::lock_guard<std::mutex> lk(gMu);
+                bool on = method == "Page.enable";
+                if (on && pageEnabled.insert(sessTargetId).second) gPageClients[sessTargetId]++;
+                if (!on && pageEnabled.erase(sessTargetId)) gPageClients[sessTargetId]--;
+            }
+            if (method == "Page.handleJavaScriptDialog" && !sessTargetId.empty()) {
+                bool accept = p.value("accept", false);
+                std::string text = p.value("promptText", "");
+                bool answered = uiAwait<bool>([sessTargetId, accept, text](std::function<void(bool)> done) {
+                    WinTab* t = tabByTarget(sessTargetId);
+                    if (!t || !t->dialog) return done(false);
+                    if (accept) {
+                        COREWEBVIEW2_SCRIPT_DIALOG_KIND kind;
+                        t->dialog->get_Kind(&kind);
+                        if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT) t->dialog->put_ResultText(widen(text).c_str());
+                        t->dialog->Accept();
+                    }
+                    t->dialogDeferral->Complete();
+                    t->dialog.Reset();
+                    t->dialogDeferral.Reset();
+                    done(true);
+                }, false, 10000);
+                if (answered) return reply(json::object());
+            }
             if (persistent(method)) {
                 std::string target = pageTarget;
                 if (m.contains("sessionId")) { std::lock_guard<std::mutex> lk(pmu); target = sessTarget[m["sessionId"].get<std::string>()]; }
@@ -662,6 +701,10 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
     }
     up.close();
     upstream.join();
+    {
+        std::lock_guard<std::mutex> lk(gMu);
+        for (auto& id : pageEnabled) gPageClients[id]--;
+    }
     netClose(c->fd);
 }
 
