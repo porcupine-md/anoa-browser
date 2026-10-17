@@ -53,13 +53,11 @@ jobs:
         env:
           ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
         run: |
-          if [ "$RUNNER_OS" != "Windows" ]; then
-            node transport.mjs
-            node --test --test-timeout=60000 agent_cli.test.mjs
-            npx vitest run
-            node mcp_stdio.mjs
-            node phase3.mjs
-          fi
+          if [ "$RUNNER_OS" != "Windows" ]; then node transport.mjs; fi   # --self-test drives the emulation core
+          node --test --test-timeout=60000 agent_cli.test.mjs
+          npx vitest run
+          node mcp_stdio.mjs
+          node phase3.mjs
           node smoke.mjs
           node playwright.mjs
           ANOA_HEADLESS=1 node smoke.mjs

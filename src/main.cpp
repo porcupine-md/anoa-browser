@@ -12,8 +12,14 @@
 #include "mcp/mcp.hpp"
 #include "browser.hpp"
 
+#ifdef _WIN32
+int runWindowsBrowser(const std::string& startURL, const std::string& profile);
+#define SIGPIPE_IGNORE()
+#else
 int startServer(int port);
 void runSelfTest();
+#define SIGPIPE_IGNORE() signal(SIGPIPE, SIG_IGN)
+#endif
 
 int main(int argc, char** argv) {
     gDebug = getenv("ANOA_DEBUG") != nullptr;
@@ -39,12 +45,12 @@ int main(int argc, char** argv) {
             rest.push_back(a);
         }
         if (verbAt < 0 && argc > 1 && std::string(argv[1]) == "mcp") {
-            signal(SIGPIPE, SIG_IGN);
+            SIGPIPE_IGNORE();
             return runMcpStdio(std::vector<std::string>(argv + 2, argv + argc), argc, argv);
         }
         if (verbAt > 0) {
             rest.insert(rest.begin(), argv[verbAt]);
-            signal(SIGPIPE, SIG_IGN);
+            SIGPIPE_IGNORE();
             return runAgentCommand(rest);
         }
     }
@@ -77,8 +83,12 @@ int main(int argc, char** argv) {
         } else if (!startsWith(a, "-")) startURL = normalizeURL(a);
     }
     if (gBrowser.authToken == "auto") gBrowser.authToken = newId();
+#ifdef _WIN32
+    (void)selfTest;
+    return runWindowsBrowser(startURL, profile);
+#else
     if (selfTest && gBrowser.port < 0) gBrowser.port = 0;
-    signal(SIGPIPE, SIG_IGN);
+    SIGPIPE_IGNORE();
     platform::init();
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     if (gBrowser.port >= 0) {
@@ -101,4 +111,5 @@ int main(int argc, char** argv) {
     else first->whenAnnounced.push_back(announce);
     platform::run();
     return 0;
+#endif
 }

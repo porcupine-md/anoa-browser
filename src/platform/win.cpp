@@ -1,8 +1,15 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// Windows backend: Win32 window + WebView2. WebView2 is Chromium, so the Chrome DevTools Protocol is
-// native: we start it with --remote-debugging-port and print the same "DevTools listening" line
-// Chrome prints. No protocol emulation is needed here.
+// Windows backend: Win32 windows + WebView2. WebView2 is Chromium, so the DevTools Protocol is native. The
+// engine starts WebView2 with an internal --remote-debugging-port and serves its own endpoint in front of it:
+//
+//   - every CDP message is passed through untouched, except the few that need the engine:
+//       Target.createTarget / closeTarget / activateTarget  (WebView2 cannot open windows by itself)
+//       Anoa.getDownloads, Browser.close
+//   - target infos are annotated with anoa's tab registry (anoaTabId, anoaTabName, anoaActive)
+//   - /json/*, /mcp and /setup are served here, so the agent CLI and MCP work unchanged.
+
+#include "../net.hpp"   // winsock2 before windows.h
 
 #include <windows.h>
 #include <shellapi.h>
@@ -10,117 +17,681 @@
 #include <wrl.h>
 
 #include <fstream>
-#include <string>
+#include <future>
+#include <map>
 #include <thread>
 
 #include "WebView2.h"
 #include "WebView2EnvironmentOptions.h"
 
+#include "../agent/transport.hpp"
+#include "../browser.hpp"
+#include "../mcp/mcp.hpp"
+#include "../ws.hpp"
+
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
-static const int kBar = 36;
-static HWND gWnd, gEdit;
-static WNDPROC gEditProc;
-static ComPtr<ICoreWebView2Controller> gController;
-static ComPtr<ICoreWebView2> gView;
+namespace {
 
-static std::wstring normalizeURL(std::wstring s) {
-    while (!s.empty() && iswspace(s.back())) s.pop_back();
-    while (!s.empty() && iswspace(s.front())) s.erase(0, 1);
-    if (s.empty()) return s;
-    if (s.find(L"://") != std::wstring::npos || s.rfind(L"about:", 0) == 0 || s.rfind(L"data:", 0) == 0 || s.rfind(L"file:", 0) == 0) return s;
-    if (s.find(L' ') == std::wstring::npos && (s.find(L'.') != std::wstring::npos || s.rfind(L"localhost", 0) == 0)) return L"https://" + s;
-    std::wstring q;
-    for (wchar_t c : s) q += c == L' ' ? L'+' : c;
-    return L"https://duckduckgo.com/?q=" + q;
+const int kBar = 36;
+const UINT WM_RUN = WM_APP + 1;   // lParam: std::function<void()>* to run on the UI thread
+
+std::wstring widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n ? n - 1 : 0, L'\0');
+    if (n) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    return w;
+}
+std::string narrow(const wchar_t* w) {
+    if (!w) return "";
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(n ? n - 1 : 0, '\0');
+    if (n) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    return s;
 }
 
-static void layout() {
+// ---------------- state ----------------
+
+struct WinTab {
+    HWND hwnd = nullptr, edit = nullptr;
+    ComPtr<ICoreWebView2Controller> ctl;
+    ComPtr<ICoreWebView2> wv;
+    std::string targetId;
+};
+
+struct Meta { std::string tabId, name; };
+
+HWND gMsgWnd;
+ComPtr<ICoreWebView2Environment> gEnv;
+std::vector<std::unique_ptr<WinTab>> gTabs;   // UI thread only
+
+std::mutex gMu;                          // guards everything below (read from proxy threads)
+std::map<std::string, Meta> gMeta;       // targetId -> registry entry (tabs we made and popups we saw)
+std::string gActive;                     // targetId of the active tab
+int gTabSeq = 0;
+int gInternalPort = 0, gPort = -1;
+std::string gUpstreamBrowserPath;        // /devtools/browser/<id> of WebView2's own endpoint
+std::wstring gDataDir;
+
+void uiPost(std::function<void()> fn) { PostMessageW(gMsgWnd, WM_RUN, 0, (LPARAM) new std::function<void()>(std::move(fn))); }
+
+/// Run on the UI thread and wait for the value `fn` passes to its callback (call from a non-UI thread).
+template <class T>
+T uiAwait(std::function<void(std::function<void(T)>)> fn, T fallback, int timeoutMs = 30000) {
+    auto p = std::make_shared<std::promise<T>>();
+    auto f = p->get_future();
+    auto once = std::make_shared<std::once_flag>();
+    uiPost([fn, p, once] { fn([p, once](T v) { std::call_once(*once, [&] { p->set_value(v); }); }); });
+    return f.wait_for(std::chrono::milliseconds(timeoutMs)) == std::future_status::ready ? f.get() : fallback;
+}
+
+Meta& metaFor(const std::string& targetId) {   // gMu held
+    auto& m = gMeta[targetId];
+    if (m.tabId.empty()) m.tabId = "t" + std::to_string(++gTabSeq);
+    if (gActive.empty()) gActive = targetId;
+    return m;
+}
+
+/// Add anoa's registry fields to a page target info (in place).
+void annotate(json& ti) {
+    if (!ti.is_object() || ti.value("type", "") != "page") return;
+    std::string id = ti.contains("targetId") ? ti.value("targetId", "") : ti.value("id", "");
+    if (id.empty()) return;
+    std::lock_guard<std::mutex> lk(gMu);
+    auto& m = metaFor(id);
+    ti["anoaTabId"] = m.tabId;
+    ti["anoaActive"] = gActive == id;
+    if (!m.name.empty()) ti["anoaTabName"] = m.name;
+}
+
+WinTab* tabByTarget(const std::string& id) {
+    for (auto& t : gTabs) if (t->targetId == id) return t.get();
+    return nullptr;
+}
+
+void layout(WinTab* t) {
     RECT r;
-    GetClientRect(gWnd, &r);
-    MoveWindow(gEdit, 8, 6, r.right - 16, kBar - 12, TRUE);
-    if (gController) {
-        RECT b = r;
-        b.top = kBar;
-        gController->put_Bounds(b);
-    }
+    GetClientRect(t->hwnd, &r);
+    if (t->edit) MoveWindow(t->edit, 8, 6, r.right - 16, kBar - 12, TRUE);
+    if (t->ctl) { RECT b = r; b.top = t->edit ? kBar : 0; t->ctl->put_Bounds(b); }
 }
 
-static LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_KEYDOWN && wp == VK_RETURN && gView) {
+LRESULT CALLBACK editProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* t = (WinTab*)GetWindowLongPtrW(GetParent(h), GWLP_USERDATA);
+    if (msg == WM_KEYDOWN && wp == VK_RETURN && t && t->wv) {
         wchar_t buf[4096];
         GetWindowTextW(h, buf, 4096);
-        auto u = normalizeURL(buf);
-        if (!u.empty()) gView->Navigate(u.c_str());
+        auto u = widen(normalizeURL(narrow(buf)));
+        if (!u.empty()) t->wv->Navigate(u.c_str());
         return 0;
     }
-    if (msg == WM_CHAR && wp == VK_RETURN) return 0;   // no beep
-    return CallWindowProcW(gEditProc, h, msg, wp, lp);
+    if (msg == WM_CHAR && wp == VK_RETURN) return 0;
+    return CallWindowProcW((WNDPROC)GetPropW(h, L"orig"), h, msg, wp, lp);
 }
 
-static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+void closed(WinTab* t) {
+    {
+        std::lock_guard<std::mutex> lk(gMu);
+        gMeta.erase(t->targetId);
+        if (gActive == t->targetId) {
+            gActive.clear();
+            for (auto& o : gTabs) if (o.get() != t && !o->targetId.empty()) gActive = o->targetId;
+        }
+    }
+    if (t->ctl) t->ctl->Close();
+    std::erase_if(gTabs, [t](auto& p) { return p.get() == t; });
+    if (gTabs.empty() && gPort < 0) PostQuitMessage(0);
+}
+
+LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* t = (WinTab*)GetWindowLongPtrW(h, GWLP_USERDATA);
     switch (msg) {
-    case WM_SIZE: layout(); return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_SIZE: if (t) layout(t); return 0;
+    case WM_ACTIVATE:
+        if (t && LOWORD(wp) != WA_INACTIVE && !t->targetId.empty()) { std::lock_guard<std::mutex> lk(gMu); gActive = t->targetId; }
+        break;
+    case WM_DESTROY: if (t) closed(t); return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-/// Chromium writes "<port>\n<browser path>" to DevToolsActivePort in the user data folder.
-static void announceDevTools(const std::wstring& dataDir) {
-    std::thread([dataDir] {
-        std::wstring file = dataDir + L"\\EBWebView\\DevToolsActivePort";
-        for (int i = 0; i < 200; i++) {
-            std::ifstream in(file);
-            std::string port, path;
-            if (in && std::getline(in, port) && std::getline(in, path) && !port.empty()) {
-                fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%s%s\n", port.c_str(), path.c_str());
-                fflush(stderr);
-                return;
-            }
-            Sleep(50);
-        }
-        fprintf(stderr, "anoa-engine: DevTools endpoint did not come up\n");
-    }).detach();
+LRESULT CALLBACK msgProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_RUN) {
+        std::unique_ptr<std::function<void()>> fn((std::function<void()>*)lp);
+        (*fn)();
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
-    // Console output for the DevTools line when started from a terminal / puppeteer.launch().
-    // Keep inherited pipes (puppeteer.launch / node spawn); otherwise attach to the parent's console.
-    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if ((err == nullptr || err == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE* f;
-        freopen_s(&f, "CONOUT$", "w", stderr);
-        freopen_s(&f, "CONOUT$", "w", stdout);
-    }
+// ---------------- downloads & dialogs ----------------
 
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    std::wstring url = L"about:blank", dataDir, extra;
-    int port = -1;
-    bool headless = false;
-    for (int i = 1; i < argc; i++) {
-        std::wstring a = argv[i];
-        if (a.rfind(L"--remote-debugging-port=", 0) == 0) port = _wtoi(a.c_str() + 24);
-        else if (a.rfind(L"--remote-allow-origins=", 0) == 0) extra += L" " + a;
-        else if (a == L"--headless" || (a.rfind(L"--headless=", 0) == 0 && a != L"--headless=false")) headless = true;
-        else if (a.rfind(L"--user-data-dir=", 0) == 0) dataDir = a.substr(16);
-        else if (a == L"--help" || a == L"-h") {
-            printf("anoa-engine — WebView2 browser with a Chrome DevTools Protocol endpoint\n\n"
-                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless]\n");
-            return 0;
-        } else if (a.rfind(L"-", 0) != 0) url = normalizeURL(a);
+void wireDownloads(WinTab* t) {
+    ComPtr<ICoreWebView2_4> wv4;
+    if (FAILED(t->wv.As(&wv4))) return;
+    EventRegistrationToken tok;
+    wv4->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>([](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) -> HRESULT {
+        ComPtr<ICoreWebView2DownloadOperation> op;
+        a->get_DownloadOperation(&op);
+        LPWSTR uri = nullptr, path = nullptr;
+        op->get_Uri(&uri);
+        a->get_ResultFilePath(&path);
+        std::string url = narrow(uri), suggested = narrow(path);
+        CoTaskMemFree(uri);
+        CoTaskMemFree(path);
+        suggested = suggested.substr(suggested.find_last_of("\\/") + 1);
+        std::string dest, guid;
+        {
+            std::lock_guard<std::mutex> lk(gMu);
+            dest = gBrowser.downloadPath(suggested);
+            Download d;
+            d.url = url;
+            d.suggested = suggested;
+            d.path = dest;
+            d.handle = op.Get();
+            guid = d.guid;
+            gBrowser.downloads.push_back(d);
+        }
+        CreateDirectoryW(widen(dest.substr(0, dest.find_last_of("\\/"))).c_str(), nullptr);
+        a->put_ResultFilePath(widen(dest).c_str());
+        a->put_Handled(TRUE);   // no download UI
+        EventRegistrationToken t1, t2;
+        op->add_BytesReceivedChanged(Callback<ICoreWebView2BytesReceivedChangedEventHandler>([guid](ICoreWebView2DownloadOperation* op, IUnknown*) -> HRESULT {
+            INT64 got = 0, total = 0;
+            op->get_BytesReceived(&got);
+            op->get_TotalBytesToReceive(&total);
+            std::lock_guard<std::mutex> lk(gMu);
+            for (auto& d : gBrowser.downloads) if (d.guid == guid) { d.received = (double)got; d.total = (double)total; }
+            return S_OK;
+        }).Get(), &t1);
+        op->add_StateChanged(Callback<ICoreWebView2StateChangedEventHandler>([guid](ICoreWebView2DownloadOperation* op, IUnknown*) -> HRESULT {
+            COREWEBVIEW2_DOWNLOAD_STATE st;
+            op->get_State(&st);
+            INT64 got = 0;
+            op->get_BytesReceived(&got);
+            std::lock_guard<std::mutex> lk(gMu);
+            for (auto& d : gBrowser.downloads) {
+                if (d.guid != guid) continue;
+                d.received = (double)got;
+                if (st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED) {
+                    d.state = "completed";
+                    if (d.total <= 0) d.total = d.received;
+                    d.handle = nullptr;
+                } else if (st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED) {
+                    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON why;
+                    op->get_InterruptReason(&why);
+                    d.state = why == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED ? "cancelled" : "interrupted";
+                    d.handle = nullptr;
+                }
+            }
+            return S_OK;
+        }).Get(), &t2);
+        return S_OK;
+    }).Get(), &tok);
+}
+
+/// No window can show a dialog headlessly, and an agent command never answers one: confirm is accepted, prompt gets
+/// its default. A DevTools client that enabled the Page domain still handles dialogs itself.
+void wireDialogs(WinTab* t) {
+    ComPtr<ICoreWebView2Settings> s;
+    t->wv->get_Settings(&s);
+    s->put_AreDefaultScriptDialogsEnabled(FALSE);
+    EventRegistrationToken tok;
+    t->wv->add_ScriptDialogOpening(Callback<ICoreWebView2ScriptDialogOpeningEventHandler>([](ICoreWebView2*, ICoreWebView2ScriptDialogOpeningEventArgs* a) -> HRESULT {
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND kind;
+        a->get_Kind(&kind);
+        if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT) {
+            LPWSTR def = nullptr;
+            a->get_DefaultText(&def);
+            a->put_ResultText(def ? def : L"");
+            CoTaskMemFree(def);
+        }
+        if (kind != COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT) a->Accept();
+        return S_OK;
+    }).Get(), &tok);
+}
+
+// ---------------- tabs ----------------
+
+struct NewTab {
+    std::string url = "about:blank", name, profile;
+    bool background = false, inPrivate = false;
+    ComPtr<ICoreWebView2NewWindowRequestedEventArgs> popup;   // window.open: the new view goes to the opener
+    ComPtr<ICoreWebView2Deferral> deferral;
+};
+
+void createTab(NewTab req, std::function<void(std::string)> done);
+
+void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, ICoreWebView2Controller* c) {
+    if (!c) return done("");
+    t->ctl = c;
+    t->ctl->get_CoreWebView2(&t->wv);
+    t->ctl->put_IsVisible(TRUE);
+    layout(t);
+    EventRegistrationToken tok;
+    t->wv->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>([t](ICoreWebView2* v, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
+        LPWSTR src = nullptr;
+        v->get_Source(&src);
+        if (t->edit && GetFocus() != t->edit) SetWindowTextW(t->edit, src && wcscmp(src, L"about:blank") ? src : L"");
+        CoTaskMemFree(src);
+        return S_OK;
+    }).Get(), &tok);
+    t->wv->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([t](ICoreWebView2* v, IUnknown*) -> HRESULT {
+        LPWSTR title = nullptr;
+        v->get_DocumentTitle(&title);
+        SetWindowTextW(t->hwnd, title && *title ? title : L"anoa-engine");
+        CoTaskMemFree(title);
+        return S_OK;
+    }).Get(), &tok);
+    t->wv->add_WindowCloseRequested(Callback<ICoreWebView2WindowCloseRequestedEventHandler>([t](ICoreWebView2*, IUnknown*) -> HRESULT {
+        DestroyWindow(t->hwnd);
+        return S_OK;
+    }).Get(), &tok);
+    // window.open becomes one of our tabs: in the background, and hidden when headless.
+    t->wv->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
+        NewTab p;
+        p.background = true;
+        p.popup = a;
+        a->GetDeferral(&p.deferral);
+        createTab(p, [](std::string) {});
+        return S_OK;
+    }).Get(), &tok);
+    wireDownloads(t);
+    wireDialogs(t);
+
+    if (req.popup) {
+        req.popup->put_NewWindow(t->wv.Get());
+        req.deferral->Complete();
+    } else {
+        t->wv->Navigate(widen(req.url).c_str());
     }
-    LocalFree(argv);
-    if (dataDir.empty()) {
+    // The tab's Chromium target id is how CDP clients name it.
+    t->wv->CallDevToolsProtocolMethod(L"Target.getTargetInfo", L"{}", Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [t, req, done](HRESULT, LPCWSTR result) -> HRESULT {
+            auto j = json::parse(narrow(result), nullptr, false);
+            t->targetId = j.is_object() && j.contains("targetInfo") ? j["targetInfo"].value("targetId", "") : "";
+            {
+                std::lock_guard<std::mutex> lk(gMu);
+                auto& m = metaFor(t->targetId);
+                m.name = req.name;
+                if (!req.background) gActive = t->targetId;
+            }
+            done(t->targetId);
+            return S_OK;
+        }).Get());
+}
+
+void createTab(NewTab req, std::function<void(std::string)> done) {
+    auto* t = new WinTab;
+    gTabs.emplace_back(t);
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    t->hwnd = CreateWindowW(L"anoa-engine", L"anoa-engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800 + (gBrowser.headless ? 0 : kBar),
+                            nullptr, nullptr, inst, nullptr);
+    SetWindowLongPtrW(t->hwnd, GWLP_USERDATA, (LONG_PTR)t);
+    if (!gBrowser.headless) {
+        t->edit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, t->hwnd, nullptr, inst, nullptr);
+        SendMessageW(t->edit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
+        SetPropW(t->edit, L"orig", (HANDLE)SetWindowLongPtrW(t->edit, GWLP_WNDPROC, (LONG_PTR)editProc));
+        ShowWindow(t->hwnd, req.background ? SW_SHOWNOACTIVATE : SW_SHOW);
+    }
+    layout(t);
+    auto handler = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([t, req, done](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
+        onController(t, req, done, c);
+        return S_OK;
+    });
+    ComPtr<ICoreWebView2Environment10> env10;
+    if ((req.inPrivate || !req.profile.empty()) && SUCCEEDED(gEnv.As(&env10))) {
+        ComPtr<ICoreWebView2ControllerOptions> opts;
+        env10->CreateCoreWebView2ControllerOptions(&opts);
+        if (req.inPrivate) opts->put_IsInPrivateModeEnabled(TRUE);
+        if (!req.profile.empty()) opts->put_ProfileName(widen(req.profile).c_str());
+        env10->CreateCoreWebView2ControllerWithOptions(t->hwnd, opts.Get(), handler.Get());
+    } else {
+        gEnv->CreateCoreWebView2Controller(t->hwnd, handler.Get());
+    }
+}
+
+// ---------------- HTTP ----------------
+
+struct Conn {
+    sock_t fd;
+    std::mutex wmu;
+    bool send(const std::string& d) { std::lock_guard<std::mutex> lk(wmu); return netSendAll(fd, d); }
+    void frame(const std::string& text) { send(ws::frame(0x1, text, false)); }
+};
+
+void respond(Conn& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
+    const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden"
+                       : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
+    c.send("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
+           "\r\nConnection: close\r\n\r\n" + body);
+}
+
+/// GET from WebView2's own endpoint.
+std::string upstreamGet(const std::string& path) {
+    sock_t fd = netConnect("127.0.0.1", gInternalPort);
+    if (fd == kBadSock) return "";
+    netSendAll(fd, "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    std::string all;
+    char buf[65536];
+    for (int n; (n = (int)::recv(fd, buf, sizeof buf, 0)) > 0;) all.append(buf, n);
+    netClose(fd);
+    auto at = all.find("\r\n\r\n");
+    return at == std::string::npos ? "" : all.substr(at + 4);
+}
+
+json targetList(const std::string& host) {
+    auto list = json::parse(upstreamGet("/json/list"), nullptr, false);
+    json out = json::array();
+    if (!list.is_array()) return out;
+    for (auto& t : list) {
+        if (t.value("type", "") != "page") continue;
+        annotate(t);
+        t["webSocketDebuggerUrl"] = "ws://" + host + "/devtools/page/" + t.value("id", "");
+        t["devtoolsFrontendUrl"] = "";
+        out.push_back(t);
+    }
+    return out;
+}
+
+std::string newTargetBlocking(NewTab req) {
+    return uiAwait<std::string>([req](std::function<void(std::string)> done) { createTab(req, done); }, "");
+}
+
+bool closeTargetBlocking(const std::string& id) {
+    return uiAwait<bool>([id](std::function<void(bool)> done) {
+        WinTab* t = tabByTarget(id);
+        if (t) DestroyWindow(t->hwnd);
+        done(t != nullptr);
+    }, false);
+}
+
+void activate(const std::string& id) {
+    { std::lock_guard<std::mutex> lk(gMu); gActive = id; }
+    uiPost([id] {
+        WinTab* t = tabByTarget(id);
+        if (t && !gBrowser.headless) SetForegroundWindow(t->hwnd);
+    });
+}
+
+// ---------------- CDP proxy ----------------
+
+/// One client connection relayed to WebView2's endpoint, with the engine-owned methods answered here.
+void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstreamPath, bool browserLevel) {
+    WsClient up;
+    std::string why;
+    if (!up.connect("127.0.0.1", gInternalPort, upstreamPath, "", &why)) { netClose(c->fd); return; }
+    std::mutex pmu;
+    std::map<std::string, std::string> pending;   // request id -> method whose reply gets annotated
+
+    std::thread upstream([&] {
+        std::string text;
+        while (!up.closed()) {
+            if (!up.recv(text, 500)) continue;
+            auto m = json::parse(text, nullptr, false);
+            if (m.is_object()) {
+                bool changed = false;
+                if (m.contains("id")) {
+                    std::string method;
+                    {
+                        std::lock_guard<std::mutex> lk(pmu);
+                        auto it = pending.find(m["id"].dump());
+                        if (it != pending.end()) { method = it->second; pending.erase(it); }
+                    }
+                    if (method == "Target.getTargets" && m.contains("result")) { for (auto& ti : m["result"]["targetInfos"]) annotate(ti); changed = true; }
+                    if (method == "Target.getTargetInfo" && m.contains("result")) { annotate(m["result"]["targetInfo"]); changed = true; }
+                } else if (m.contains("params") && m["params"].is_object() && m["params"].contains("targetInfo")) {
+                    annotate(m["params"]["targetInfo"]);
+                    changed = true;
+                }
+                if (changed) text = m.dump();
+            }
+            c->frame(text);
+        }
+        netShutdown(c->fd);
+    });
+
+    std::string frag;
+    char tmp[65536];
+    bool open = true;
+    while (open) {
+        ws::parse(buf, frag, [&](int op, std::string payload) {
+            if (op == 8) { open = false; return; }
+            if (op == 9) { c->send(ws::frame(0xA, payload, false)); return; }
+            if (op != 1) return;
+            auto m = json::parse(payload, nullptr, false);
+            if (!m.is_object()) return;
+            std::string method = m.value("method", "");
+            json p = m.value("params", json::object());
+            auto reply = [&](json result) {
+                json r = {{"id", m["id"]}, {"result", result}};
+                if (m.contains("sessionId")) r["sessionId"] = m["sessionId"];
+                c->frame(r.dump());
+            };
+            auto replyError = [&](const std::string& msg) {
+                json r = {{"id", m["id"]}, {"error", {{"code", -32000}, {"message", msg}}}};
+                if (m.contains("sessionId")) r["sessionId"] = m["sessionId"];
+                c->frame(r.dump());
+            };
+            if (method == "Target.createTarget") {
+                NewTab req;
+                auto u = p.value("url", "");
+                req.url = u.empty() ? "about:blank" : normalizeURL(u);
+                req.background = p.value("background", false);
+                req.name = p.value("anoaName", "");
+                req.inPrivate = p.value("anoaIsolated", false);
+                req.profile = p.value("anoaProfile", "");
+                if (!req.name.empty()) {
+                    std::lock_guard<std::mutex> lk(gMu);
+                    for (auto& [_, meta] : gMeta)
+                        if (meta.name == req.name) return replyError("the name " + req.name + " is already in use");
+                }
+                std::string id = newTargetBlocking(req);
+                return id.empty() ? replyError("could not open a tab") : reply({{"targetId", id}});
+            }
+            if (method == "Target.closeTarget" && closeTargetBlocking(p.value("targetId", ""))) return reply({{"success", true}});
+            if (method == "Target.activateTarget") activate(p.value("targetId", ""));
+            if (method == "Anoa.getDownloads") {
+                json list = json::array();
+                std::lock_guard<std::mutex> lk(gMu);
+                for (auto& d : gBrowser.downloads)
+                    list.push_back({{"guid", d.guid}, {"url", d.url}, {"path", d.path}, {"state", d.state}, {"received", d.received}, {"total", d.total}});
+                return reply({{"downloads", list}});
+            }
+            if (method == "Browser.close") { reply(json::object()); uiPost([] { PostQuitMessage(0); }); return; }
+            if (method == "Target.getTargets" || method == "Target.getTargetInfo") {
+                std::lock_guard<std::mutex> lk(pmu);
+                pending[m["id"].dump()] = method;
+            }
+            up.send(payload);
+        });
+        if (!open) break;
+        int n = (int)::recv(c->fd, tmp, sizeof tmp, 0);
+        if (n <= 0) break;
+        buf.append(tmp, n);
+    }
+    up.close();
+    upstream.join();
+    netClose(c->fd);
+}
+
+bool isLocalHost(std::string host) {
+    if (startsWith(host, "[")) host = host.substr(1, host.find(']') - 1);
+    else if (auto i = host.rfind(':'); i != std::string::npos) host = host.substr(0, i);
+    if (host == "localhost") return true;
+    in_addr a4;
+    in6_addr a6;
+    return inet_pton(AF_INET, host.c_str(), &a4) == 1 || inet_pton(AF_INET6, host.c_str(), &a6) == 1;
+}
+
+std::string mcpWin(const std::string& body, int* status) {
+    static McpServer server([](std::string* why) -> std::unique_ptr<AgentTransport> {
+        auto t = std::make_unique<WebSocketTransport>();
+        if (!t->connect("127.0.0.1", gPort, gBrowser.authToken, why)) return nullptr;
+        return t;
+    }, "127.0.0.1", gPort);
+    return server.handle(body, status);
+}
+
+void serve(sock_t fd) {
+    auto c = std::make_shared<Conn>();
+    c->fd = fd;
+    std::string buf;
+    char tmp[65536];
+    size_t end;
+    while ((end = buf.find("\r\n\r\n")) == std::string::npos) {
+        int n = (int)::recv(fd, tmp, sizeof tmp, 0);
+        if (n <= 0 || buf.size() > 65536) { netClose(fd); return; }
+        buf.append(tmp, n);
+    }
+    std::string head = buf.substr(0, end);
+    buf.erase(0, end + 4);
+    std::map<std::string, std::string> h;
+    std::string line0 = head.substr(0, head.find("\r\n"));
+    for (size_t pos = head.find("\r\n"); pos != std::string::npos;) {
+        size_t next = head.find("\r\n", pos + 2);
+        std::string l = head.substr(pos + 2, next == std::string::npos ? std::string::npos : next - pos - 2);
+        if (auto i = l.find(':'); i != std::string::npos) {
+            std::string k = l.substr(0, i), v = l.substr(i + 1);
+            for (auto& ch : k) ch = (char)tolower(ch);
+            while (!v.empty() && v.front() == ' ') v.erase(0, 1);
+            h[k] = v;
+        }
+        pos = next;
+    }
+    auto sp1 = line0.find(' '), sp2 = line0.find(' ', sp1 + 1);
+    std::string full = sp1 == std::string::npos ? "/" : line0.substr(sp1 + 1, sp2 - sp1 - 1);
+    std::string path = full.substr(0, full.find('?'));
+    std::string query = full.find('?') == std::string::npos ? "" : full.substr(full.find('?') + 1);
+    std::string host = h.count("host") ? h["host"] : "127.0.0.1";
+    auto done = [&] { netClose(fd); };
+
+    if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); return done(); }
+    if (path == "/setup") {
+        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa-engine</title><h1>anoa-engine</h1>"
+                         "<p>CLI: <code>anoa-engine open example.com --host " + host + "</code></p>"
+                         "<p>MCP: POST JSON-RPC to <code>/mcp</code>, or run <code>anoa-engine mcp</code>.</p><p>CDP: <code>/json/version</code>.</p>",
+                "text/html; charset=utf-8");
+        return done();
+    }
+    if (!gBrowser.authToken.empty()) {
+        std::string given = h["authorization"];
+        if (startsWith(given, "Bearer ")) given = given.substr(7);
+        for (size_t p = 0; p < query.size();) {
+            size_t q = query.find('&', p);
+            std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            if (startsWith(kv, "token=")) given = kv.substr(6);
+            p = q == std::string::npos ? query.size() : q + 1;
+        }
+        if (given != gBrowser.authToken) {
+            if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized"}})");
+            else respond(*c, 401, "Unauthorized", "text/plain");
+            return done();
+        }
+    }
+    bool originOk = !h.count("origin") || gBrowser.allowOrigins.count("*") || gBrowser.allowOrigins.count(h["origin"]);
+    if (path == "/mcp") {
+        if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); return done(); }
+        if (!originOk) { respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed"}}}}.dump()); return done(); }
+        size_t len = h.count("content-length") ? strtoul(h["content-length"].c_str(), nullptr, 10) : 0;
+        while (buf.size() < len) {
+            int n = (int)::recv(fd, tmp, sizeof tmp, 0);
+            if (n <= 0) return done();
+            buf.append(tmp, n);
+        }
+        int status = 200;
+        std::string reply = mcpWin(buf.substr(0, len), &status);
+        respond(*c, status, reply);
+        return done();
+    }
+    std::string upgrade = h["upgrade"];
+    for (auto& ch : upgrade) ch = (char)tolower(ch);
+    if (upgrade == "websocket") {
+        if (!originOk) { respond(*c, 403, "Rejected an incoming WebSocket connection from the " + h["origin"] + " origin.", "text/plain"); return done(); }
+        bool browserLevel = startsWith(path, "/devtools/browser");
+        if (!browserLevel && !startsWith(path, "/devtools/page/")) { respond(*c, 404, "Not found", "text/plain"); return done(); }
+        c->send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + ws::acceptKey(h["sec-websocket-key"]) + "\r\n\r\n");
+        return proxy(c, buf, browserLevel ? gUpstreamBrowserPath : path, browserLevel);
+    }
+    if (path == "/json/version" || path == "/json/version/") {
+        auto v = json::parse(upstreamGet("/json/version"), nullptr, false);
+        json o = {{"Browser", std::string(kProduct) + "/" + kAppVersion + " (WebView2 " + (v.is_object() ? v.value("Browser", "") : "") + ")"},
+                  {"Protocol-Version", "1.3"}, {"User-Agent", v.is_object() ? v.value("User-Agent", "") : ""},
+                  {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id}};
+        respond(*c, 200, o.dump());
+        return done();
+    }
+    if (path == "/json" || path == "/json/" || path == "/json/list" || path == "/json/list/") { respond(*c, 200, targetList(host).dump()); return done(); }
+    if (path == "/json/new") {
+        NewTab req;
+        std::string u;
+        for (size_t i = 0; i < query.size(); i++) {
+            if (query[i] == '%' && i + 2 < query.size()) { u += (char)std::stoi(query.substr(i + 1, 2), nullptr, 16); i += 2; }
+            else u += query[i];
+        }
+        req.url = u.empty() ? "about:blank" : normalizeURL(u);
+        std::string id = newTargetBlocking(req);
+        for (auto& t : targetList(host)) if (t.value("id", "") == id) { respond(*c, 200, t.dump()); return done(); }
+        respond(*c, 500, "could not open a tab", "text/plain");
+        return done();
+    }
+    if (startsWith(path, "/json/activate/")) { activate(path.substr(15)); respond(*c, 200, "Target activated", "text/plain"); return done(); }
+    if (startsWith(path, "/json/close/")) { closeTargetBlocking(path.substr(12)); respond(*c, 200, "Target is closing", "text/plain"); return done(); }
+    respond(*c, 404, "Not found", "text/plain");
+    done();
+}
+
+/// Chromium writes "<port>\n<browser path>" to DevToolsActivePort in the user data folder.
+bool readActivePort() {
+    for (int i = 0; i < 400; i++) {
+        std::ifstream in(gDataDir + L"\\EBWebView\\DevToolsActivePort");
+        std::string port, path;
+        if (in && std::getline(in, port) && std::getline(in, path) && !port.empty()) {
+            gInternalPort = atoi(port.c_str());
+            gUpstreamBrowserPath = path;
+            return true;
+        }
+        Sleep(50);
+    }
+    return false;
+}
+
+}  // namespace
+
+// ---- platform hooks the shared core links against (its emulation path is not used on Windows) ----
+namespace platform {
+void init() {}
+void run() {}
+void quit() { PostQuitMessage(0); }
+void post(std::function<void()> fn) { uiPost(std::move(fn)); }
+Tab* createTab(BrowserContext*, const std::string&, bool) { return nullptr; }
+void* createStore(bool, const std::string&) { return nullptr; }
+void destroyStore(void*) {}
+void getCookies(BrowserContext*, std::function<void(std::vector<Cookie>)> cb) { cb({}); }
+void setCookies(BrowserContext*, const std::vector<Cookie>&, std::function<void()> cb) { cb(); }
+void deleteCookies(BrowserContext*, const std::vector<Cookie>&, std::function<void()> cb) { cb(); }
+void cancelDownload(void* handle) { ((ICoreWebView2DownloadOperation*)handle)->Cancel(); }
+}  // namespace platform
+
+int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    gPort = gBrowser.port;
+    if (profile.empty()) {
         wchar_t* local = nullptr;
         SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local);
-        dataDir = std::wstring(local) + L"\\anoa-engine";
+        gDataDir = std::wstring(local) + L"\\anoa-engine";
         CoTaskMemFree(local);
+    } else {
+        gDataDir = widen(profile);
+    }
+    if (gBrowser.downloadDir.empty()) {
+        wchar_t* dl = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &dl))) gBrowser.downloadDir = narrow(dl);
+        CoTaskMemFree(dl);
     }
 
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
@@ -128,56 +699,57 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&wc);
-    gWnd = CreateWindowW(L"anoa-engine", L"anoa-engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 836 + kBar, nullptr, nullptr, inst, nullptr);
-    gEdit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, gWnd, nullptr, inst, nullptr);
-    SendMessageW(gEdit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
-    gEditProc = (WNDPROC)SetWindowLongPtrW(gEdit, GWLP_WNDPROC, (LONG_PTR)editProc);
-    // Headless: the host window is never shown; WebView2 is told it is visible so it keeps rendering.
-    if (!headless) ShowWindow(gWnd, show);
-    layout();
+    WNDCLASSW mc{};
+    mc.lpfnWndProc = msgProc;
+    mc.hInstance = inst;
+    mc.lpszClassName = L"anoa-engine-msg";
+    RegisterClassW(&mc);
+    gMsgWnd = CreateWindowW(L"anoa-engine-msg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
 
-    auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-    if (port >= 0) {
-        std::wstring args = L"--remote-debugging-port=" + std::to_wstring(port) + extra;
-        options->put_AdditionalBrowserArguments(args.c_str());
+    // Clients talk to our port; WebView2's own DevTools endpoint stays on an internal one.
+    sock_t listener = kBadSock;
+    if (gPort >= 0) {
+        int bound = 0;
+        listener = netListen(gPort, &bound);
+        if (listener == kBadSock) { fprintf(stderr, "anoa-engine: cannot listen on port %d\n", gPort); return 1; }
+        gPort = gBrowser.port = bound;
     }
-    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, dataDir.c_str(), options.Get(),
-        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([url, port, dataDir](HRESULT, ICoreWebView2Environment* env) -> HRESULT {
-            if (!env) { MessageBoxW(gWnd, L"WebView2 Runtime is not available.", L"anoa-engine", MB_ICONERROR); return S_OK; }
-            return env->CreateCoreWebView2Controller(gWnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                [url, port, dataDir](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
-                    if (!c) return S_OK;
-                    gController = c;
-                    gController->put_IsVisible(TRUE);
-                    gController->get_CoreWebView2(&gView);
-                    layout();
-                    EventRegistrationToken tok;
-                    gView->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>([](ICoreWebView2* v, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
-                        LPWSTR src = nullptr;
-                        v->get_Source(&src);
-                        if (GetFocus() != gEdit) SetWindowTextW(gEdit, wcscmp(src, L"about:blank") ? src : L"");
-                        CoTaskMemFree(src);
-                        return S_OK;
-                    }).Get(), &tok);
-                    gView->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([](ICoreWebView2* v, IUnknown*) -> HRESULT {
-                        LPWSTR t = nullptr;
-                        v->get_DocumentTitle(&t);
-                        SetWindowTextW(gWnd, t && *t ? t : L"anoa-engine");
-                        CoTaskMemFree(t);
-                        return S_OK;
-                    }).Get(), &tok);
-                    gView->Navigate(url.c_str());
-                    // Announce only now: clients expect the page target to exist when they connect.
-                    if (port >= 0) announceDevTools(dataDir);
-                    return S_OK;
-                }).Get());
+    int internal = 0;
+    { sock_t s = netListen(0, &internal); netClose(s); }
+    auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    std::wstring args = L"--remote-debugging-port=" + std::to_wstring(internal);
+    options->put_AdditionalBrowserArguments(args.c_str());
+
+    std::string firstUrl = startURL;
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, gDataDir.c_str(), options.Get(),
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([firstUrl, listener](HRESULT, ICoreWebView2Environment* env) -> HRESULT {
+            if (!env) { fprintf(stderr, "anoa-engine: WebView2 Runtime is not available\n"); PostQuitMessage(1); return S_OK; }
+            gEnv = env;
+            NewTab first;
+            first.url = firstUrl;
+            createTab(first, [listener](std::string) {
+                if (listener == kBadSock) return;
+                std::thread([listener] {
+                    if (!readActivePort()) { fprintf(stderr, "anoa-engine: WebView2 DevTools endpoint did not come up\n"); return; }
+                    // Same line Chrome prints; puppeteer.launch() waits for it. Printed once the first page exists.
+                    fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gPort, gBrowser.id.c_str());
+                    if (!gBrowser.authToken.empty()) fprintf(stderr, "auth token: %s\n", gBrowser.authToken.c_str());
+                    fflush(stderr);
+                    for (;;) {
+                        sock_t fd = accept(listener, nullptr, nullptr);
+                        if (fd == kBadSock) continue;
+                        std::thread(serve, fd).detach();
+                    }
+                }).detach();
+            });
+            return S_OK;
         }).Get());
-    if (FAILED(hr)) { MessageBoxW(gWnd, L"WebView2 Runtime is not installed.", L"anoa-engine", MB_ICONERROR); return 1; }
+    if (FAILED(hr)) { fprintf(stderr, "anoa-engine: WebView2 Runtime is not installed\n"); return 1; }
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    return 0;
+    return (int)msg.wParam;
 }

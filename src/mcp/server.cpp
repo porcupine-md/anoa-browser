@@ -2,8 +2,12 @@
 //
 // MCP JSON-RPC server (from anoa-browser src/mcp/mcp_server.cpp) plus the stdio door.
 
-#include <unistd.h>
+#ifdef _WIN32
+#include "../net.hpp"
+#include <windows.h>
+#endif
 
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -13,7 +17,9 @@
 #include "../browser.hpp"
 #include "mcp.hpp"
 
+#ifndef _WIN32
 int startServer(int port);
+#endif
 
 namespace {
 
@@ -127,17 +133,17 @@ json McpServer::callTool(const json& params) {
     // exec reads a file; an MCP call has none, so the script becomes one for the length of the call.
     std::string scratch;
     if (tool->verb == "exec") {
-        char tmpl[] = "/tmp/anoa-exec-XXXXXX";
-        int fd = mkstemp(tmpl);
-        if (fd < 0) return rpcError(ServerError, "no temporary file");
-        std::string script = args.value("script", "");
-        if (write(fd, script.data(), script.size()) != (ssize_t)script.size()) { ::close(fd); return rpcError(ServerError, "cannot write the batch"); }
-        ::close(fd);
-        scratch = tmpl;
+        const char* tmp = getenv("TMPDIR");
+        if (!tmp) tmp = getenv("TEMP");
+        scratch = std::string(tmp ? tmp : "/tmp") + "/anoa-exec-" + newId() + ".txt";
+        std::ofstream f(scratch, std::ios::binary);
+        if (!f) return rpcError(ServerError, "no temporary file");
+        f << args.value("script", "");
+        f.close();
         argv = {scratch};
     }
     int rc = agentSessionRun(session.get(), tool->verb, argv, false, &out, &err);
-    if (!scratch.empty()) unlink(scratch.c_str());
+    if (!scratch.empty()) std::remove(scratch.c_str());
     if (rc != 0) return toolContent(trim(err).empty() ? tool->name + " failed with exit code " + std::to_string(rc) : trim(err), true);
     return toolContent(trim(out).empty() ? "ok" : trim(out));
 }
@@ -184,6 +190,50 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
         }
     }
 
+#ifdef _WIN32
+    // Nothing listening: start a headless browser as a child that dies with us (a job object), then attach.
+    {
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring cmd = L"\"" + std::wstring(self) + L"\" --headless --port " + std::to_wstring(port);
+        for (int i = 1; i < argc; i++)
+            if (startsWith(argv[i], "--user-data-dir=") || startsWith(argv[i], "--download-dir=")) {
+                std::string a = argv[i];
+                cmd += L" \"" + std::wstring(a.begin(), a.end()) + L"\"";
+            }
+        if (!token.empty()) cmd += L" --auth-token=" + std::wstring(token.begin(), token.end());
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+        STARTUPINFOW si{sizeof si};
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = si.hStdOutput = INVALID_HANDLE_VALUE;   // stdout belongs to JSON-RPC
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            fprintf(stderr, "anoa-engine mcp: cannot start a browser\n");
+            return 1;
+        }
+        AssignProcessToJobObject(job, pi.hProcess);
+        bool up = false;
+        for (int i = 0; i < 300 && !up; i++) {
+            WebSocketTransport probe;
+            std::string why;
+            up = probe.connect(host, port, token, &why);
+            if (!up) Sleep(100);
+        }
+        if (!up) { fprintf(stderr, "anoa-engine mcp: the browser did not come up\n"); return 1; }
+        McpServer server([host, port, token](std::string* why) -> std::unique_ptr<AgentTransport> {
+            auto t = std::make_unique<WebSocketTransport>();
+            if (!t->connect(host, port, token, why)) return nullptr;
+            return t;
+        }, host, port);
+        serveStdio(server);
+        CloseHandle(job);   // takes the browser with it
+        return 0;
+    }
+#else
     // Nothing listening: this process becomes the browser. The CDP/MCP port is opened too, so shell
     // commands can drive the same browser while the agent does.
     std::string profile;
@@ -209,12 +259,15 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
     else first->whenAnnounced.push_back(serve);
     platform::run();
     return 0;
+#endif
 }
 
 // ---------------- HTTP door (used by server.cpp) ----------------
 
+#ifndef _WIN32
 std::string mcpHttp(const std::string& body, int* status) {
     static McpServer server([](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); },
                             "127.0.0.1", gBrowser.port);
     return server.handle(body, status);
 }
+#endif
