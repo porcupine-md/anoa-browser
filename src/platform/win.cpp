@@ -644,7 +644,7 @@ void serve(sock_t fd) {
 
 /// Chromium writes "<port>\n<browser path>" to DevToolsActivePort in the user data folder.
 bool readActivePort() {
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0; i < 600; i++) {
         std::ifstream in(gDataDir + L"\\EBWebView\\DevToolsActivePort");
         std::string port, path;
         if (in && std::getline(in, port) && std::getline(in, path) && !port.empty()) {
@@ -714,10 +714,9 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
         if (listener == kBadSock) { fprintf(stderr, "anoa-engine: cannot listen on port %d\n", gPort); return 1; }
         gPort = gBrowser.port = bound;
     }
-    int internal = 0;
-    { sock_t s = netListen(0, &internal); netClose(s); }
+    // Port 0: Chromium picks one and writes it to DevToolsActivePort (it does not for an explicit port).
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-    std::wstring args = L"--remote-debugging-port=" + std::to_wstring(internal);
+    std::wstring args = L"--remote-debugging-port=0";
     options->put_AdditionalBrowserArguments(args.c_str());
 
     std::string firstUrl = startURL;
