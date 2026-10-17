@@ -7,6 +7,11 @@
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
 
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -552,11 +557,68 @@ static void downloadStarted(WebKitWebContext*, WebKitDownload* dl, gpointer) {
     }), nullptr);
 }
 
+// ---- headless without a display ----
+//
+// GTK needs a display connection even for an off-screen window. With --headless and no DISPLAY/WAYLAND_DISPLAY,
+// start a private Xvfb that lives exactly as long as this process. (WPE WebKit would need no display at all,
+// but Ubuntu does not package it; Xvfb is everywhere.)
+static pid_t gXvfb = 0;
+
+static std::string findInPath(const char* name) {
+    const char* path = getenv("PATH");
+    std::string p = path ? path : "/usr/bin:/bin";
+    for (size_t i = 0; i <= p.size();) {
+        size_t j = p.find(':', i);
+        std::string cand = p.substr(i, j == std::string::npos ? std::string::npos : j - i) + "/" + name;
+        if (access(cand.c_str(), X_OK) == 0) return cand;
+        if (j == std::string::npos) break;
+        i = j + 1;
+    }
+    return "";
+}
+
+static void startPrivateXvfb() {
+    std::string xvfb = findInPath("Xvfb");
+    if (xvfb.empty()) {
+        fprintf(stderr, "anoa-engine: --headless on Linux needs a display or Xvfb (sudo apt install xvfb)\n");
+        exit(1);
+    }
+    int n = 99;
+    struct stat st;
+    while (n < 400 && (stat(("/tmp/.X11-unix/X" + std::to_string(n)).c_str(), &st) == 0 || stat(("/tmp/.X" + std::to_string(n) + "-lock").c_str(), &st) == 0)) n++;
+    std::string display = ":" + std::to_string(n);
+    gXvfb = fork();
+    if (gXvfb == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);   // dies with us, even on SIGKILL
+        int devnull = open("/dev/null", O_RDWR);
+        dup2(devnull, 0); dup2(devnull, 1); dup2(devnull, 2);
+        execl(xvfb.c_str(), "Xvfb", display.c_str(), "-screen", "0", "1920x1080x24", "-nolisten", "tcp", "-noreset", (char*)nullptr);
+        _exit(127);
+    }
+    std::string sock = "/tmp/.X11-unix/X" + std::to_string(n);
+    for (int i = 0; i < 100 && stat(sock.c_str(), &st) != 0; i++) {
+        if (waitpid(gXvfb, nullptr, WNOHANG) == gXvfb) { fprintf(stderr, "anoa-engine: Xvfb exited\n"); exit(1); }
+        usleep(50000);
+    }
+    setenv("DISPLAY", display.c_str(), 1);
+    unsetenv("WAYLAND_DISPLAY");
+    atexit([] { if (gXvfb > 0) kill(gXvfb, SIGTERM); });
+}
+
 namespace platform {
 
-void init() { gtk_init(nullptr, nullptr); }
+void init() {
+    if (gBrowser.headless && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) startPrivateXvfb();
+    if (!gtk_init_check(nullptr, nullptr)) {
+        fprintf(stderr, "anoa-engine: cannot open a display — set DISPLAY, or start with --headless\n");
+        exit(1);
+    }
+}
 void run() { gtk_main(); }
-void quit() { gtk_main_quit(); }
+void quit() {
+    if (gXvfb > 0) kill(gXvfb, SIGTERM);
+    gtk_main_quit();
+}
 
 void post(std::function<void()> fn) {
     g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer d) -> gboolean {

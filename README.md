@@ -97,7 +97,8 @@ src/platform/win.cpp          Win32 + WebView2
 `puppeteer.launch({ executablePath: '/path/to/anoa-engine' })` passes `--headless` and gets a headless browser.
 
 - macOS: borderless window placed outside every display (WebKit keeps rendering, rAF and screenshots work), accessory app.
-- Linux: `GtkOffscreenWindow` — nothing is mapped, but GTK still needs a display connection (use `xvfb-run` on servers).
+- Linux: `GtkOffscreenWindow` — nothing is mapped. With no `DISPLAY`, anoa-engine starts a private Xvfb (needs the
+  `xvfb` package) that lives as long as the browser, so servers need no `xvfb-run`.
 - Windows: hidden host window, WebView2 kept visible.
 - JavaScript dialogs are dismissed automatically when no CDP client is attached.
 

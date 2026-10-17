@@ -1,7 +1,7 @@
 # Plan: anoa-engine as an agent-first headless browser (CLI + MCP)
 
 - Date: 2026-10-17 11:23
-- Status: in progress — Phases 0–3 done (2026-10-17)
+- Status: in progress — Phases 0–4 done (2026-10-17)
 - Owner: Eka Tresna Irawan
 - Reference implementation: `../anoa-browser` (v0.19.0, Qt WebEngine / Chromium)
 
@@ -158,6 +158,11 @@ Each phase ends green on CI (macOS, Linux, Windows) and is mergeable on its own.
   `--headless` when no display is available (or always, behind a build option).
 - Reuse `Tab` core unchanged; input via WPE events; snapshots via the offscreen buffer.
 - **Done when:** CI runs the Linux suite **without Xvfb**.
+- **Result (done, changed approach):** Ubuntu 24.04 does not package WPE WebKit at all (Debian does: 1.1 in bookworm,
+  2.0 in trixie), so a WPE backend would leave most users where they were. Instead `--headless` on Linux with no
+  `DISPLAY`/`WAYLAND_DISPLAY` starts a private Xvfb that dies with the browser (`PR_SET_PDEATHSIG`), and the GTK
+  off-screen window renders into it. Users and CI no longer run `xvfb-run`; the Docker image and CI run every headless
+  suite with `DISPLAY` unset. A WPE backend stays possible later (the `Tab` core is backend-independent).
 
 ### Phase 5 — Windows parity
 - Stop exposing WebView2's raw endpoint; run anoa-engine's own server and route CDP: browser-level `Target.*`
