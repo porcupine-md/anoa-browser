@@ -450,6 +450,11 @@ json hostCall(const std::string& targetId, const std::string& method, const json
         if (!t || !t->wv) return done(nullptr);
         if (method == "Network.emulateNetworkConditions" || method == "Network.setExtraHTTPHeaders")
             t->wv->CallDevToolsProtocolMethod(L"Network.enable", L"{}", nullptr);
+        // Current Chromium drives navigator.onLine from overrideNetworkState, not emulateNetworkConditions.
+        if (method == "Network.emulateNetworkConditions")
+            t->wv->CallDevToolsProtocolMethod(L"Network.overrideNetworkState", widen(json{{"offline", params.value("offline", false)},
+                {"latency", params.value("latency", 0)}, {"downloadThroughput", params.value("downloadThroughput", -1)},
+                {"uploadThroughput", params.value("uploadThroughput", -1)}}.dump()).c_str(), nullptr);
         t->wv->CallDevToolsProtocolMethod(widen(method).c_str(), widen(params.dump()).c_str(),
             Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([done](HRESULT hr, LPCWSTR result) -> HRESULT {
                 auto j = json::parse(narrow(result), nullptr, false);
