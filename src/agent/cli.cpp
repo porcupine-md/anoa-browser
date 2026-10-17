@@ -525,7 +525,16 @@ int cmdHistory(Session& s, const std::string& verb) {
     int cur = h.value.value("currentIndex", -1), target = cur + (verb == "back" ? -1 : 1);
     if (cur < 0 || target < 0 || target >= (int)entries.size()) return fail("no " + verb + " entry");
     auto r = s.call("Page.navigateToHistoryEntry", {{"entryId", entries[target].value("id", 0)}});
-    return r.ok ? kOk : fail(verb + " failed: " + r.error);
+    if (!r.ok) return fail(verb + " failed: " + r.error);
+    // Chromium answers before the history move has happened; return once the page is the entry we asked for.
+    std::string want = entries[target].value("url", ""), e;
+    auto start = Clock::now();
+    while (!want.empty() && elapsedMs(start) < 10000) {
+        auto v = s.evaluate("location.href === " + jsString(want) + " && document.readyState !== 'loading'", &e);
+        if (v.is_boolean() && v.get<bool>()) break;
+        sleepMs(50);
+    }
+    return kOk;
 }
 
 int writeDecoded(const std::string& path, const std::string& b64, const char* what) {
