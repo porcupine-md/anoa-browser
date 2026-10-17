@@ -46,6 +46,24 @@ jobs:
         working-directory: test
         run: npm ci --ignore-scripts
 
+      - name: Windows diagnostics
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
+        run: |
+          "$ANOA_BIN" --version
+          "$ANOA_BIN" --headless --port 9333 "--user-data-dir=$RUNNER_TEMP/diag" 2> diag.log &
+          for i in $(seq 1 30); do grep -q "DevTools listening" diag.log && break; sleep 1; done
+          cat diag.log
+          curl -s --max-time 10 http://127.0.0.1:9333/json/version; echo
+          curl -s --max-time 10 http://127.0.0.1:9333/json/list; echo
+          timeout 30 "$ANOA_BIN" status --port 9333; echo "status=$?"
+          timeout 30 "$ANOA_BIN" open example.com --port 9333; echo "open=$?"
+          timeout 30 "$ANOA_BIN" snapshot -i --port 9333; echo "snapshot=$?"
+          cat diag.log
+          taskkill //F //IM anoa-engine.exe || true
+
       - name: Test (macOS / Windows)
         if: runner.os != 'Linux'
         working-directory: test
