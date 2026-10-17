@@ -224,11 +224,16 @@ describe('MCP and CLI parity', () => {
     same(await cli('wait', '--selector', '#missing', '--timeout', '300'),
          await mcp('browser_wait', { selector: '#missing', timeout: 300 }));
   });
+  // Each side builds its own history first. Interleaved, the second `back` depended on what earlier cases
+  // left behind: Chromium turns a navigation to the URL already open into a reload, which adds no entry.
   it('open, back, forward, reload', async () => {
-    same(await cli('open', fixtureUrl + 'next'), await mcp('browser_open', { url: fixtureUrl + 'next' }));
-    same(await cli('back'), await mcp('browser_back', {}));
-    same(await cli('forward'), await mcp('browser_forward', {}));
-    same(await cli('reload'), await mcp('browser_reload', {}));
+    const steps = async (call) => {
+      await call('open', fixtureUrl);
+      return [await call('open', fixtureUrl + 'next'), await call('back'), await call('forward'), await call('reload')];
+    };
+    const viaCli = await steps((verb, url) => (url ? cli(verb, url) : cli(verb)));
+    const viaMcp = await steps((verb, url) => mcp(`browser_${verb}`, url ? { url } : {}));
+    for (let i = 0; i < viaCli.length; i++) same(viaCli[i], viaMcp[i]);
     same(await cli('open', fixtureUrl, '--json'), await mcp('browser_open', { url: fixtureUrl, json: true }));
   });
   it('exec runs the same script', async () => {
