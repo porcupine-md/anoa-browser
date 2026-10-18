@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: proposed — waiting for owner sign-off on §8 (open questions)
+- Status: proposed — token model decided by the owner (§3.4, 2026-10-18); remaining questions in §8
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -39,13 +39,13 @@ watches the same tab live and points at the element the agent got wrong.
 | CSS / Overlay | **None.** | Needed for styles and the hover highlight. |
 | Console / network events | Recorded inside the page for the agent CLI (`console`, `errors`, `network`), but **no CDP events** (`Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Network.*`). | The recorder already captures the data; Phase 3 forwards it as events. |
 | Native inspectors | macOS: `webView.inspectable = YES` → Safari ▸ Develop (same machine only). Linux: WebKitGTK can serve its Web Inspector over HTTP (`WEBKIT_INSPECTOR_HTTP_SERVER=host:port`), any browser can open it. Windows: Chromium CDP → Chrome DevTools frontend. | Phase 4 wires these up as "open full inspector". |
-| Network exposure | Server binds `127.0.0.1` only. `--auth-token` guards `/json`, the WebSocket and `/mcp` (header or `?token=`). | Remote use needs an explicit bind option and must refuse to listen beyond loopback without a token (Phase 5). |
+| Network exposure | Server binds `127.0.0.1` only. `--auth-token` guards `/json`, the WebSocket and `/mcp` (header or `?token=`). Startup prints `DevTools listening on …` and, with a token, `auth token: …` — but not where to use it. | Remote use needs an explicit bind option; the startup output should say how to reach view/MCP/CLI with the token (Phase 5, §3.4). |
 | Prior art | anoa-browser's terminal viewer drives a page through repeated `Page.captureScreenshot` + `Input.*` over CDP (`src/terminal/cdp_frame_backend.cpp`), including a key map from terminal keys to CDP key events. | Port the key map; the transport is the same CDP. |
 
 ## 3. Architecture
 
 ```
-anoa-engine --headless --port 9222 [--bind 0.0.0.0 --auth-token …]
+anoa-engine [--headless] --port 9222 [--auth-token <secret|auto>] [--bind 0.0.0.0]
   ├─ GET  /view                      viewer page (one embedded HTML+JS file, no dependencies)
   ├─ GET  /view/inspect              same page, inspector panel open
   ├─ WS   /devtools/page/<id>        the existing CDP endpoint — the viewer is just a CDP client
@@ -102,16 +102,43 @@ it needs is a CDP method, so every piece is also usable by Puppeteer/Playwright 
   URL, status, type, time), from the recorder the agent CLI already uses.
 - **Agent refs overlay**: toggle that draws the current `@e` refs over the canvas.
 
-### 3.4 Remote access and security
+### 3.4 One token, shown at startup
 
-- `--bind <addr>` (default `127.0.0.1`). Binding anything but loopback **requires** `--auth-token`; the engine
-  refuses to start otherwise.
-- The viewer takes the token once (`/view?token=…`), keeps it in memory, and uses it on the WebSocket; the
-  token is never written into the page DOM or URL history after load.
-- Optional second token `--view-token` that may watch but whose `Input.*`, `Runtime.evaluate` and DOM edits
-  are refused server-side.
-- Origin check stays as today for the WebSocket and `/mcp`; `/view` is served same-origin with its WebSocket.
-- Recommended remote path stays an SSH tunnel or a reverse proxy with TLS; documented, not built in.
+Owner decision (2026-10-18): **the token that already guards CDP and MCP (`--auth-token`) is the token for the
+viewer too.** Set → every door asks for it. Not set → everything works as today, no token anywhere.
+
+- **What is guarded by it**: `/json*`, the CDP WebSocket, `POST /mcp`, `/view` and the viewer's WebSocket — one
+  check in the server, no per-feature tokens.
+- **Startup banner**, on stderr, in headless and windowed mode alike (and from `anoa-engine mcp` when it starts
+  its own browser, since its stdout belongs to JSON-RPC). The `DevTools listening on …` line stays first and
+  unchanged, because Puppeteer/Playwright/chrome-launcher parse it:
+
+  ```
+  DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>
+  anoa-engine 0.x — headless — 127.0.0.1:9222
+    view   http://127.0.0.1:9222/view?token=59409824CA12…
+    mcp    http://127.0.0.1:9222/mcp        Authorization: Bearer 59409824CA12…
+    cli    ANOA_TOKEN=59409824CA12… anoa-engine snapshot -i --port 9222
+    token  59409824CA12…
+  ```
+
+  Without a token the same block prints with the token parts left out
+  (`view http://127.0.0.1:9222/view`, `mcp http://127.0.0.1:9222/mcp`). `--auth-token=auto` generates one, as
+  today, and the banner is where it is read from. A quiet flag (`--quiet`) suppresses the block, not the
+  `DevTools listening` line.
+- **The viewer and the token**: opening `/view?token=…` (the banner's URL) or `/view` and typing the token on a
+  small prompt page. The viewer keeps it in memory, sends it on its WebSocket, and replaces the URL with
+  `/view` (`history.replaceState`) so the token does not linger in the address bar or history. A wrong token
+  gets the prompt again, not a blank page.
+- **`anoa-engine view`** builds the URL from `--port/--host` and `--token`/`$ANOA_TOKEN`, exactly like every
+  other command, and prints it (or opens it with `--open`).
+- **Off loopback**: `--bind <addr>` (default `127.0.0.1`). Binding beyond loopback **without** a token does not
+  silently expose an unguarded browser: the engine generates one (as `--auth-token=auto` would) and the banner
+  says so. With a token given, it is used as is.
+- Origin checks stay as today for the WebSocket and `/mcp`; `/view` is served same-origin with its WebSocket.
+- TLS is not built in: the documented remote path is an SSH tunnel or a reverse proxy with TLS.
+- A separate view-only token is **not** part of this plan (one token, per the decision above); it can be added
+  later as a second, optional token if watching without control becomes a need.
 
 ### 3.5 Agent handoff
 
@@ -188,14 +215,20 @@ MCP, sweep, playwright, smoke) still green.
 - E2E: pick an element on the canvas → the tree selects it and the styles show; console line appears live;
   network row appears for a fetch; copy ref matches what `snapshot -i` printed.
 
-### Phase 5 — remote access, security, handoff (1–2 days)
+### Phase 5 — token banner, remote bind, handoff (1–2 days)
 
-- `--bind`, refusal without `--auth-token` off loopback, `--view-token` (server-side refusal of input/eval for
-  it), token handling in the viewer (§3.4).
+- Startup banner (§3.4) on every start path: `anoa-engine [--headless]`, `anoa-engine mcp` (own browser),
+  Windows; `--quiet`.
+- `/view` and its WebSocket behind the same `--auth-token` check as CDP and MCP; token prompt page;
+  `history.replaceState` after load.
+- `--bind`, auto token when binding beyond loopback without one.
 - `browser_handoff` MCP tool + `anoa-engine handoff` CLI, viewer banner (§3.5).
-- E2E: non-loopback bind without a token exits with a clear error; wrong/missing token gets 401 on `/view`'s
-  WebSocket; view-only token can watch but `Input.*`/`Runtime.evaluate` are refused; handoff blocks until Done
-  and returns; timeout returns an error the agent can read.
+- E2E: banner lists view/mcp/cli/token with `--auth-token`, and the same lines without token parts when none is
+  set; the `DevTools listening` line is still first and unchanged (Playwright `connectOverCDP` via
+  chrome-launcher-style parsing keeps working); with a token, `/view`, `/mcp`, `/json` and the WebSockets
+  answer 401 without it and work with it; without a token, all of them work as today; `--bind 0.0.0.0` without
+  a token starts with a generated one shown in the banner; handoff blocks until Done and returns; timeout
+  returns an error the agent can read.
 
 ### Phase 6 — docs, bench, release
 
@@ -219,14 +252,16 @@ MCP, sweep, playwright, smoke) still green.
 | Frame rate on Linux (software rendering under Xvfb) too low | Change detection + ack back-pressure; lower `maxWidth`; measure in Phase 0 before committing to §4. |
 | WebKitGTK HTTP inspector missing or broken on Ubuntu 22.04's WebKitGTK | The built-in inspector covers the debugging basics on every platform; the native link is an extra. |
 | Matched CSS rules are only partly readable from page JS (cross-origin sheets) | Report them as unavailable explicitly; computed styles are always complete. |
-| Exposing control of a logged-in browser on a network | Token required off loopback, view-only token, documented SSH-tunnel path, no listening beyond loopback by default. |
+| Exposing control of a logged-in browser on a network | No listening beyond loopback by default; `--bind` off loopback always runs with a token (given or generated, shown in the banner); documented SSH-tunnel path. |
 | DOM mutation events cost on busy pages | Only while a session has `DOM` enabled; batch per animation frame. |
 
 ## 8. Open questions for the owner
 
-1. **Remote path**: is an SSH tunnel / reverse proxy enough (bind stays loopback by default, `--bind` opt-in with
-   a mandatory token), or should the engine also serve TLS itself?
-2. **Inspector depth**: is the built-in inspector of §3.3 the target, or should we aim for Chrome DevTools
-   frontend compatibility on WebKit as well (much larger: CSS editing, Debugger, …)?
+Decided: one token for CDP, MCP and the viewer, shown in a startup banner, optional as today (§3.4).
+
+1. **Remote path**: SSH tunnel / reverse proxy for TLS (engine stays plain HTTP, loopback by default, `--bind`
+   opt-in) — or should the engine serve TLS itself?
+2. **Inspector depth**: the built-in inspector of §3.3, or Chrome DevTools frontend compatibility on WebKit as
+   well (much larger: CSS editing, Debugger, …)?
 3. **Handoff**: in scope for this plan (Phase 5), or later?
-4. **Order**: view + control first (Phases 1–2, usable on their own), then inspect (3–4) — agreed?
+4. **Order**: view + control first (Phases 1–2, usable on their own), then inspect (3–4)?
