@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11); Phase 3 next. Branch `feat/remote-view-inspect`, PR #1.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12); Phase 4 next. Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -381,4 +381,31 @@ Found while doing it, all fixed:
   infos (WKWebView `loading`, `webkit_web_view_is_loading`) and `wait --load` waits it out. Regression check in the
   sweep with a server that answers after 2.5 s (fails without the fix on all three surfaces). Windows does not
   report it yet — its CDP proxy needs `NavigationStarting/Completed` tracking, left for when CI can build it.
+
+## 12. Phase 3 results (2026-10-19)
+
+Done on the WebKit backends (Windows has all of it natively):
+
+- **DOM**: `getNodeForLocation`, `requestChildNodes` (→ `DOM.setChildNodes` to the asking session),
+  `getOuterHTML`, `setOuterHTML`, `getAttributes`, `setAttributeValue`, `removeAttribute`, `removeNode`,
+  `setNodeValue`, `querySelector(All)`; `DOM.enable` starts a MutationObserver that reports
+  `childNodeInserted/Removed` under nodes whose children the client was sent, `attributeModified/Removed` and
+  `characterDataModified` on nodes it has ids for, `childNodeCountUpdated` for known parents it never expanded
+  (CDP's rule), and `DOM.documentUpdated` on a new document; `DOM.disable` stops it.
+- **CSS**: `getComputedStyleForNode`, `getInlineStylesForNode`, `getMatchedStylesForNode` (rules from
+  `document.styleSheets`, `@media`/`@supports`/`@layer` walked, `matchingSelectors` per rule); sheets the page may
+  not read (cross-origin) are listed in `anoaUnreadableSheets` instead of being left out silently.
+- **Overlay**: `highlightNode` / `highlightRect` / `hideHighlight` drawn in the page (margin, border, content
+  boxes and a `tag#id.class W×H` label, in a closed shadow root, mouse-transparent) — so a screencast shows it;
+  `setInspectMode` picks on click, keeps that click from the page, and sends `Overlay.inspectNodeRequested`.
+- **Network**: fetch and XHR, seen by the page recorder, as `requestWillBeSent` / `responseReceived` /
+  `loadingFinished` / `loadingFailed` (type `Fetch`/`XHR`, status, MIME type; no headers or bodies) to sessions that
+  enabled Network. Side effect: Playwright's `page.waitForResponse` / `request` events now work for fetch on these
+  backends (checked in `test/playwright.mjs`).
+- Console and exceptions were already there (`Runtime.consoleAPICalled` / `exceptionThrown`).
+- Events go only to sessions that enabled the domain (`Session::dom/network/overlay`); the e2e checks a second
+  session that enabled nothing hears none of them.
+
+E2e `test/inspect.mjs` (13 checks), in CI and the Linux image. Not done (left out on purpose): `Log.entryAdded`
+(Chrome's browser-side log has no counterpart here), request/response headers and bodies, CSS editing.
 

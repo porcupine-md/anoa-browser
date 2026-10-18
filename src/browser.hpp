@@ -156,6 +156,8 @@ public:
     void onFinish();
     void onFail(const std::string& errorText, bool cancelled);
     void onMessage(const std::string& world, const std::string& body);
+    void onNet(const json& b);
+    std::map<std::string, std::string> netTypes;   // requestId -> Fetch | XHR, while in flight
     void onTitle();
     void onCrash();
     void onClosed();
@@ -173,6 +175,7 @@ struct Session {
     std::string tabId;   // "" = browser target
     bool runtime = false, waiting = false;
     bool pageEnabled = false;   // Page.enable: this client handles JavaScript dialogs
+    bool dom = false, network = false, overlay = false;   // DOM / Network / Overlay enabled: their events go here
 };
 
 struct Conn {
@@ -229,6 +232,9 @@ public:
     bool wantsDialogs(Tab* t);
     Tab* activeTabPtr();
     void emit(Tab* t, const std::string& method, json params);
+    /// Event to the tab's sessions that enabled the domain (`flag`), e.g. &Session::dom.
+    void emitTo(Tab* t, bool Session::*flag, const std::string& method, const json& params);
+    bool anyEnabled(Tab* t, bool Session::*flag);
     void infoChanged(Tab* t);
     // Downloads: the platform reports, the browser records and tells CDP clients (Browser.download*).
     Download& downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle);

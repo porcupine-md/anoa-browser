@@ -189,6 +189,10 @@ void Tab::onCommit() {
     }
     lifecycle("init");
     lifecycle("commit");
+    if (gBrowser.anyEnabled(this, &Session::dom)) {
+        evalJS(0, "__wkcdp.domWatch(true)");
+        gBrowser.emitTo(this, &Session::dom, "DOM.documentUpdated", json::object());
+    }
     if (docStatus) evalJS(0, "window.__anoaDocStatus = " + std::to_string(docStatus));
     gBrowser.infoChanged(this);
 }
@@ -221,6 +225,12 @@ void Tab::onMessage(const std::string& world, const std::string& body) {
     for (size_t i = 0; i < worldNames.size(); i++) if (worldNames[i] == from) w = i;
     auto t = b.value("t", "");
     if (t == "dirty") castWake();
+    else if (t == "dom") {
+        for (auto& e : json::parse(b.value("events", "[]"), nullptr, false))
+            if (e.is_array() && e.size() == 2) gBrowser.emitTo(this, &Session::dom, e[0].get<std::string>(), e[1]);
+    } else if (t == "inspect") {
+        gBrowser.emitTo(this, &Session::overlay, "Overlay.inspectNodeRequested", {{"backendNodeId", b.value("backendNodeId", 0)}});
+    } else if (t == "net") onNet(b);
     else if (t == "dcl") domContentLoaded();
     else if (t == "console") {
         gBrowser.emit(this, "Runtime.consoleAPICalled", {
@@ -242,6 +252,36 @@ void Tab::onMessage(const std::string& world, const std::string& body) {
 }
 
 void Tab::onTitle() { gBrowser.infoChanged(this); }
+
+/// fetch/XHR seen by the page recorder, as the Network events Chrome would send (no headers or bodies: the page
+/// cannot read them all, and the recorder does not keep them).
+void Tab::onNet(const json& b) {
+    if (!gBrowser.anyEnabled(this, &Session::network)) return;
+    std::string phase = b.value("phase", ""), rid = loaderId + "." + std::to_string(b.value("id", 0));
+    std::string type = b.value("kind", "") == "xhr" ? "XHR" : "Fetch";
+    if (phase == "start") {
+        netTypes[rid] = type;
+        gBrowser.emitTo(this, &Session::network, "Network.requestWillBeSent", {
+            {"requestId", rid}, {"loaderId", loaderId}, {"documentURL", urlString()}, {"frameId", id}, {"type", type},
+            {"request", {{"url", b.value("url", "")}, {"method", b.value("method", "GET")}, {"headers", json::object()},
+                         {"initialPriority", "High"}, {"referrerPolicy", "strict-origin-when-cross-origin"}}},
+            {"timestamp", mono()}, {"wallTime", wallSec()}, {"initiator", {{"type", "script"}}}, {"redirectHasExtraInfo", false}});
+        return;
+    }
+    auto it = netTypes.find(rid);
+    if (it != netTypes.end()) { type = it->second; netTypes.erase(it); }
+    if (phase == "end") {
+        gBrowser.emitTo(this, &Session::network, "Network.responseReceived", {
+            {"requestId", rid}, {"loaderId", loaderId}, {"timestamp", mono()}, {"type", type}, {"frameId", id}, {"hasExtraInfo", false},
+            {"response", {{"url", b.value("url", "")}, {"status", b.value("status", 0)}, {"statusText", b.value("statusText", "")},
+                          {"headers", json::object()}, {"mimeType", b.value("mime", "").substr(0, b.value("mime", "").find(';'))},
+                          {"connectionReused", false}, {"connectionId", 0}, {"encodedDataLength", 0}, {"securityState", "unknown"}}}});
+        gBrowser.emitTo(this, &Session::network, "Network.loadingFinished", {{"requestId", rid}, {"timestamp", mono()}, {"encodedDataLength", 0}});
+    } else if (phase == "fail") {
+        gBrowser.emitTo(this, &Session::network, "Network.loadingFailed", {
+            {"requestId", rid}, {"timestamp", mono()}, {"type", type}, {"errorText", b.value("error", "net::ERR_FAILED")}, {"canceled", false}});
+    }
+}
 
 void Tab::onCrash() {
     if (navReply) { auto r = navReply; navReply = nullptr; r("net::ERR_FAILED"); }

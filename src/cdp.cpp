@@ -139,6 +139,19 @@ void Browser::emit(Tab* t, const std::string& method, json params) {
             if (s->tabId == t->id && (!gated || s->runtime)) c->event(method, params, sid);
 }
 
+void Browser::emitTo(Tab* t, bool Session::*flag, const std::string& method, const json& params) {
+    for (auto& [_, c] : conns)
+        for (auto& [sid, s] : c->sessions)
+            if (s->tabId == t->id && (*s).*flag) c->event(method, params, sid);
+}
+
+bool Browser::anyEnabled(Tab* t, bool Session::*flag) {
+    for (auto& [_, c] : conns)
+        for (auto& [_, s] : c->sessions)
+            if (s->tabId == t->id && (*s).*flag) return true;
+    return false;
+}
+
 Download& Browser::downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle) {
     Download d;
     d.url = url;
@@ -722,6 +735,50 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
         return js(nodeWorld(), "__wkR.files(__wkP)", q);
     }
     if (method == "DOM.getFrameOwner") return fail("Frame with the given id was not found.");
+
+    // DOM (inspector): reads, edits, and change events for sessions that enabled DOM
+    if (method == "DOM.enable") { s->dom = true; t->evalJS(0, "__wkcdp.domWatch(true)"); return ok(); }
+    if (method == "DOM.disable") {
+        s->dom = false;
+        if (!gBrowser.anyEnabled(t, &Session::dom)) t->evalJS(0, "__wkcdp.domWatch(false)");
+        return ok();
+    }
+    if (method == "DOM.requestChildNodes") {
+        // CDP answers with an empty result and delivers the children as DOM.setChildNodes, to this session.
+        std::string key = Browser::sessionKey(s);
+        return t->call(nodeWorld(), "__wkR.children(__wkP)", p, std::nullopt, [key, r](Result res) {
+            if (!res.ok) return r(res);
+            if (Session* s = gBrowser.session(key)) s->conn->event("DOM.setChildNodes", res.value, s->id);
+            r(Result::Ok());
+        });
+    }
+    if (method == "DOM.getNodeForLocation") { json q = p; q["frameId"] = t->id; return js(0, "__wkR.nodeAt(__wkP)", q); }
+    if (method == "DOM.getOuterHTML") return js(nodeWorld(), "__wkR.outer(__wkP)", p);
+    if (method == "DOM.setOuterHTML") return js(nodeWorld(), "__wkR.setOuter(__wkP)", p);
+    if (method == "DOM.getAttributes") return js(nodeWorld(), "__wkR.attrs(__wkP)", p);
+    if (method == "DOM.setAttributeValue") return js(nodeWorld(), "__wkR.setAttr(__wkP)", p);
+    if (method == "DOM.removeAttribute") return js(nodeWorld(), "__wkR.removeAttr(__wkP)", p);
+    if (method == "DOM.removeNode") return js(nodeWorld(), "__wkR.removeNode(__wkP)", p);
+    if (method == "DOM.setNodeValue") return js(nodeWorld(), "__wkR.setValue(__wkP)", p);
+    if (method == "DOM.querySelector") return js(nodeWorld(), "__wkR.qs(__wkP)", p);
+    if (method == "DOM.querySelectorAll") return js(nodeWorld(), "__wkR.qsa(__wkP)", p);
+
+    // CSS (inspector)
+    if (method == "CSS.getComputedStyleForNode") return js(nodeWorld(), "__wkR.computed(__wkP)", p);
+    if (method == "CSS.getInlineStylesForNode") return js(nodeWorld(), "__wkR.inline(__wkP)", p);
+    if (method == "CSS.getMatchedStylesForNode") return js(nodeWorld(), "__wkR.matched(__wkP)", p);
+
+    // Overlay (inspector): drawn in the page, so a screencast shows it
+    if (method == "Overlay.enable") { s->overlay = true; return ok(); }
+    if (method == "Overlay.disable") { s->overlay = false; return ok(); }
+    if (method == "Overlay.highlightNode") return js(0, "__wkR.highlight(__wkP)", p);
+    if (method == "Overlay.highlightRect") return js(0, "__wkR.highlightRect(__wkP)", p);
+    if (method == "Overlay.hideHighlight") return js(0, "__wkR.unhighlight()", p);
+    if (method == "Overlay.setInspectMode") return js(0, "__wkR.inspectMode(__wkP)", p);
+
+    // Network: fetch/XHR events (from the page recorder) go to sessions that enabled Network
+    if (method == "Network.enable") { s->network = true; return ok(); }
+    if (method == "Network.disable") { s->network = false; return ok(); }
 
     // Input — like Chrome, reply once the page has handled the event.
     if (method == "Input.dispatchMouseEvent") {
