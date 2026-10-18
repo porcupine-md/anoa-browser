@@ -172,6 +172,77 @@ try {
     await a.call('Target.closeTarget', { targetId });
   });
 
+  // ---- Phase 4: the inspector panel
+  const insp = () => v.evaluate('anoaView.inspector');
+  await step('inspector: the Elements tree shows the document', async () => {
+    await v.evaluate("document.getElementById('insp').click()");
+    await until(async () => (await v.evaluate("[...document.querySelectorAll('#tree .row')].some(r => r.textContent.startsWith('▸<body') || r.textContent.includes('<body'))")), 5000, 'the tree');
+  });
+
+  await step('pick on the canvas selects the element in the tree, and the click stays out of the page', async () => {
+    await a.evaluate("out.textContent = 'not clicked'");
+    await v.evaluate("document.getElementById('pick').click()");
+    await sleep(200);
+    const p = await onCanvas(v, ...Object.values(await centerOf(a, '#go')));
+    await v.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+    await click(v, p.x, p.y);
+    await until(async () => (await insp()).selected?.attributes?.id === 'go', 5000, 'the button to be selected');
+    assert.equal(await a.evaluate('out.textContent'), 'not clicked', 'the pick click reached the page');
+    assert.equal((await insp()).picking, false, 'pick mode stays on after a pick');
+    await until(async () => (await insp()).selected.selector === '#go', 3000, 'the selector');
+    assert.equal(await v.evaluate("document.getElementById('selout').value"), '#go');
+    const sel = await v.evaluate("(() => { const s = document.querySelector('.row.sel'), pane = document.getElementById('p-elements'); const d = s.getBoundingClientRect().top - pane.getBoundingClientRect().top; return d >= 0 && d < pane.clientHeight; })()");
+    assert.ok(sel, 'the selected row is out of sight');
+  });
+
+  await step('the details show computed and matched styles', async () => {
+    await until(async () => ((await insp()).computed || []).some(x => x.name === 'font-size' && x.value === '24px'), 3000, 'computed font-size');
+    assert.match(await v.evaluate("document.getElementById('rules').textContent"), /style=""\s*\{[^}]*font-size: 24px/);
+  });
+
+  await step('hovering a row highlights the element on the page', async () => {
+    const r = await v.evaluate("(() => { const b = document.querySelector('.row.sel').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()");
+    await v.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r[0], y: r[1] });
+    await until(() => a.evaluate("!!document.querySelector('anoa-overlay')"), 3000, 'the highlight in A');
+    await v.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });   // off the tree
+    await until(async () => !(await a.evaluate("!!document.querySelector('anoa-overlay')")), 3000, 'the highlight to go');
+  });
+
+  await step('the tree follows changes in the page', async () => {
+    await a.evaluate("(() => { const s = document.createElement('section'); s.id = 'fresh'; document.body.append(s); })()");
+    await until(() => v.evaluate("[...document.querySelectorAll('#tree .row')].some(r => r.textContent.includes('fresh'))"), 3000, 'the new element in the tree');
+    await a.evaluate("document.getElementById('fresh').remove()");
+    await until(async () => !(await v.evaluate("[...document.querySelectorAll('#tree .row')].some(r => r.textContent.includes('fresh'))")), 3000, 'the removal in the tree');
+  });
+
+  await step('console shows the page\'s logs and evaluates', async () => {
+    await v.evaluate("document.querySelector('[data-pane=console]').click()");
+    await a.evaluate("console.warn('from-the-page')");
+    await until(() => v.evaluate("document.getElementById('conlog').textContent.includes('from-the-page')"), 3000, 'the log line');
+    await v.evaluate("(() => { const i = document.getElementById('evalin'); i.value = '6 * 7'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()");
+    await until(() => v.evaluate("[...document.querySelectorAll('#conlog .result')].some(d => d.textContent === '42')"), 3000, 'the result 42');
+  });
+
+  await step('network lists the page\'s requests', async () => {
+    await v.evaluate("document.querySelector('[data-pane=network]').click()");
+    await a.evaluate("fetch('/page2')");
+    await until(() => v.evaluate("[...document.querySelectorAll('#netlog div')].some(d => d.textContent.includes('/page2') && d.textContent.includes('200'))"), 3000, 'the request row');
+  });
+
+  await step('refs draws the agent\'s @e refs over the screen', async () => {
+    await new Promise((res, rej) => spawn(BIN, ['snapshot', '-i', '--port', String(A.port)], { stdio: 'ignore' }).on('exit', c => (c === 0 ? res() : rej(new Error('snapshot exit ' + c)))));
+    await v.evaluate("document.getElementById('refsbtn').click()");
+    await until(async () => (await insp()).refs >= 2, 3000, 'refs drawn');
+    await v.evaluate("document.getElementById('refsbtn').click()");
+  });
+
+  await step('full inspector says how to open the platform\'s own', async () => {
+    await v.evaluate("document.querySelector('[data-pane=full]').click()");
+    const text = await until(() => v.evaluate("document.getElementById('fullinsp').textContent"), 3000, 'the text');
+    assert.match(text, process.platform === 'darwin' ? /Safari/ : process.platform === 'win32' ? /devtools:\/\// : /WEBKIT_INSPECTOR_HTTP_SERVER/);
+    await v.evaluate("document.querySelector('[data-pane=elements]').click(); document.getElementById('insp').click()");
+  });
+
   await step('fit resizes the page to the viewer', async () => {
     await v.evaluate("document.getElementById('fit').click()");
     const stage = await v.evaluate("(() => { const r = document.getElementById('stage').getBoundingClientRect(); return [Math.floor(r.width), Math.floor(r.height)]; })()");

@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12); Phase 4 next. Branch `feat/remote-view-inspect`, PR #1.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13); Phase 5 next. Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -408,4 +408,35 @@ Done on the WebKit backends (Windows has all of it natively):
 
 E2e `test/inspect.mjs` (13 checks), in CI and the Linux image. Not done (left out on purpose): `Log.entryAdded`
 (Chrome's browser-side log has no counterpart here), request/response headers and bodies, CSS editing.
+
+## 13. Phase 4 results (2026-10-19)
+
+Done: an inspector panel in `/view` — **Inspect** opens it beside the screen:
+
+- **Elements**: a lazy tree (`DOM.getDocument` depth 2, `requestChildNodes` on expand) kept live by the DOM change
+  events; hovering a row highlights the element on the page (`Overlay.highlightNode`, visible in the stream);
+  **Pick** puts the page in inspect mode, a click on the screen selects that element (the click never reaches the
+  page) and the tree opens down to it (new: `DOM.pushNodesByBackendIdsToFrontend`, CDP's way to send the path);
+  the details show a unique CSS selector (copyable), the agent ref (`@e24`) when the agent has snapshotted the
+  element, attributes, box size, matched rules (inline first, unreadable sheets named) and filterable computed
+  styles.
+- **Console**: live log lines and exceptions, and an evaluate box.
+- **Network**: live requests — document, fetch, XHR — with method, status, time, failures in red.
+- **Refs** (toolbar): the agent's `@e` refs drawn over the screen, refreshed every second.
+- **Full↗**: how to open the platform's own inspector (`/json/version` now says `anoaPlatform`): Windows gives the
+  `devtools://` link for the tab, macOS the Safari ▸ Develop steps (same machine), Linux the
+  `WEBKIT_INSPECTOR_HTTP_SERVER` variable with the WebKitGTK 2.50-works / 2.52-hangs caveat. The planned
+  `--inspector-port` flag was not added: on the WebKitGTK of Ubuntu 24.04 it makes the browser hang at start, so a
+  flag would mostly be a way to break it; the variable is documented instead.
+
+Fixed on the way: the selected row was scrolled into view before the details loaded, which then took height from
+the tree and pushed it out of sight.
+
+E2e: 9 new checks in `test/viewer.mjs` (20 in all), driving the panel from a second browser — the tree appears, a
+pick on the screen selects `#go` without clicking it, its row is in view, its selector is `#go`, computed and
+matched styles are right, hovering a row highlights in the watched page and leaving clears it, the tree follows an
+insert and a removal, console shows a page log and evaluates `6 * 7`, network lists a fetch with its status, refs
+are drawn after an agent snapshot, the full-inspector text fits the platform.
+
+The viewer page is ~33 KB (target was ≤ 30 KB); left as is — still one request, no dependencies.
 

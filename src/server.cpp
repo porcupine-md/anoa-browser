@@ -69,7 +69,13 @@ void http(std::shared_ptr<Client> c, const std::string& path, const std::string&
     if (path == "/json/version" || path == "/json/version/")
         return respond(*c, 200, json{{"Browser", std::string(kProduct) + "/" + kAppVersion}, {"Protocol-Version", "1.3"},
                                      {"User-Agent", "Mozilla/5.0 AppleWebKit/605.1.15 (KHTML, like Gecko)"}, {"V8-Version", ""},
-                                     {"WebKit-Version", ""}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id}}.dump());
+                                     {"WebKit-Version", ""}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id},
+#ifdef __APPLE__
+                                     {"anoaPlatform", "macos"}
+#else
+                                     {"anoaPlatform", "linux"}
+#endif
+                                    }.dump());
     if (path == "/json" || path == "/json/" || path == "/json/list" || path == "/json/list/") {
         json a = json::array();
         for (auto& t : gBrowser.tabs) a.push_back(t->listJSON(host));

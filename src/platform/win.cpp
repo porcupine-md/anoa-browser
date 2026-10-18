@@ -817,7 +817,7 @@ void serve(sock_t fd) {
         auto v = json::parse(upstreamGet("/json/version"), nullptr, false);
         json o = {{"Browser", std::string(kProduct) + "/" + kAppVersion + " (WebView2 " + (v.is_object() ? v.value("Browser", "") : "") + ")"},
                   {"Protocol-Version", "1.3"}, {"User-Agent", v.is_object() ? v.value("User-Agent", "") : ""},
-                  {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id}};
+                  {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id}, {"anoaPlatform", "windows"}};
         respond(*c, 200, o.dump());
         return done();
     }

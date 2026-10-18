@@ -752,6 +752,15 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
             r(Result::Ok());
         });
     }
+    if (method == "DOM.pushNodesByBackendIdsToFrontend") {
+        std::string key = Browser::sessionKey(s);
+        return t->call(0, "__wkR.pushPath(__wkP)", p, std::nullopt, [key, r](Result res) {
+            if (!res.ok) return r(res);
+            if (Session* s = gBrowser.session(key))
+                for (auto& e : res.value.value("events", json::array())) s->conn->event("DOM.setChildNodes", e, s->id);
+            r(Result::Ok({{"nodeIds", res.value.value("nodeIds", json::array())}}));
+        });
+    }
     if (method == "DOM.getNodeForLocation") { json q = p; q["frameId"] = t->id; return js(0, "__wkR.nodeAt(__wkP)", q); }
     if (method == "DOM.getOuterHTML") return js(nodeWorld(), "__wkR.outer(__wkP)", p);
     if (method == "DOM.setOuterHTML") return js(nodeWorld(), "__wkR.setOuter(__wkP)", p);

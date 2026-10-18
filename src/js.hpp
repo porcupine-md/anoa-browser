@@ -149,6 +149,20 @@ if (!globalThis.__wkcdp) (() => {
     sent.add(n);
     return { parentId: R.bid(n), nodes: [...n.childNodes].map(c => info(c, d === -1 ? -1 : d - 1)) };
   };
+  // The path from the document to each node, as the setChildNodes events the client is missing (CDP's
+  // pushNodesByBackendIdsToFrontend: how a picked element gets into an inspector's tree).
+  R.pushPath = P => {
+    const events = [], nodeIds = [];
+    for (const b of P.backendNodeIds || []) {
+      const n = nodes.get(b)?.deref();
+      if (!n) { nodeIds.push(0); continue; }
+      const chain = [];
+      for (let a = n.parentNode; a; a = a.parentNode) chain.unshift(a);
+      for (const a of chain) if (!sent.has(a)) { sent.add(a); events.push({ parentId: R.bid(a), nodes: [...a.childNodes].map(c => info(c, 0)) }); }
+      nodeIds.push(R.bid(n));
+    }
+    return { events, nodeIds };
+  };
   R.nodeAt = P => {
     const n = document.elementsFromPoint(P.x, P.y)[0] || document.documentElement;
     const id = R.bid(n);
