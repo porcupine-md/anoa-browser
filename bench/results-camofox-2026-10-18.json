@@ -1,0 +1,934 @@
+{
+  "meta": {
+    "date": "2026-10-18T06:42:09.598Z",
+    "quick": false,
+    "cpu": "AMD EPYC 7302P 16-Core Processor",
+    "cores": 32,
+    "memGb": 63,
+    "anoaVersion": "anoa-engine 0.1.2",
+    "camofoxVersion": "1.18.1",
+    "camoufoxVersion": "152.0.4-beta.30",
+    "webkitgtk": "2.52.6-0ubuntu0.24.04.1",
+    "node": "v24.22.0",
+    "install_mb": {
+      "anoa_binary": 1.4,
+      "anoa_webkitgtk_runtime": 122,
+      "camofox_node_modules": 686,
+      "camoufox_browser": 1288
+    }
+  },
+  "anoa": {
+    "cold_start": {
+      "median_ms": 1046.2,
+      "p95_ms": 1243.1,
+      "min_ms": 1035.6,
+      "n": 10
+    },
+    "processes": [
+      "anoa-engine",
+      "WebKitWebProces",
+      "WebKitNetworkPr",
+      "Xvfb"
+    ],
+    "snapshot_fixture_cli": {
+      "median_ms": 39.3,
+      "p95_ms": 41.1,
+      "min_ms": 37.4,
+      "n": 30
+    },
+    "snapshot_fixture_mcp": {
+      "median_ms": 4.5,
+      "p95_ms": 5.1,
+      "min_ms": 4.3,
+      "n": 30
+    },
+    "snapshot_fixture_chars": {
+      "interactive": 3201,
+      "full": 3218
+    },
+    "snapshot_real_cli": {
+      "median_ms": 46.4,
+      "p95_ms": 48.6,
+      "min_ms": 43.4,
+      "n": 30
+    },
+    "snapshot_real_mcp": {
+      "median_ms": 8.4,
+      "p95_ms": 9.7,
+      "min_ms": 7.5,
+      "n": 30
+    },
+    "snapshot_real_chars": {
+      "interactive": 8122,
+      "full": 8122
+    },
+    "memory_mb": 412,
+    "flow_cli": {
+      "median_ms": 273.5,
+      "p95_ms": 293.4,
+      "min_ms": 270.4,
+      "n": 15
+    },
+    "flow_mcp": {
+      "median_ms": 111.9,
+      "p95_ms": 128.6,
+      "min_ms": 95.4,
+      "n": 15
+    },
+    "signals": {
+      "ua": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "webdriver": false,
+      "plugins": 5,
+      "langs": [
+        "en-US"
+      ],
+      "platform": "Linux x86_64",
+      "hw": 8,
+      "screen": [
+        1920,
+        1080
+      ],
+      "outer": [
+        0,
+        0
+      ],
+      "tz": "UTC",
+      "globals": [
+        "__anoa",
+        "__anoaDocStatus"
+      ],
+      "fetchNative": false,
+      "consoleNative": false,
+      "domMarkers": 79,
+      "webgl": "Apple GPU"
+    }
+  },
+  "camofox": {
+    "cold_start": {
+      "median_ms": 3088.7,
+      "p95_ms": 3508.1,
+      "min_ms": 3049.1,
+      "n": 10
+    },
+    "processes": [
+      "MainThread",
+      "camoufox-bin",
+      "forkserver",
+      "Utility Process",
+      "Web Content",
+      "RDD Process",
+      "WebExtensions",
+      "Socket Process",
+      "Xvfb"
+    ],
+    "snapshot_fixture": {
+      "median_ms": 286.8,
+      "p95_ms": 302.2,
+      "min_ms": 280.7,
+      "n": 30
+    },
+    "snapshot_fixture_chars": 7427,
+    "snapshot_fixture_fields": {
+      "url": "http://127.0.0.1:39183/",
+      "structure": {
+        "forms": [
+          {
+            "method": "get",
+            "fields": [
+              {
+                "label": "Query",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "id": "q",
+                "disabled": false,
+                "value": "",
+                "ref": "e1"
+              }
+            ],
+            "fieldsTruncated": false,
+            "submitControls": [
+              {
+                "label": "go",
+                "id": "go",
+                "disabled": false
+              }
+            ]
+          },
+          {
+            "method": "get",
+            "fields": [
+              {
+                "label": "Field 0",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f0",
+                "disabled": false,
+                "value": "",
+                "ref": "e83"
+              },
+              {
+                "label": "Field 1",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f1",
+                "disabled": false,
+                "value": "",
+                "ref": "e84"
+              },
+              {
+                "label": "Field 2",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f2",
+                "disabled": false,
+                "value": "",
+                "ref": "e85"
+              },
+              {
+                "label": "Field 3",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f3",
+                "disabled": false,
+                "value": "",
+                "ref": "e86"
+              },
+              {
+                "label": "Field 4",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f4",
+                "disabled": false,
+                "value": "",
+                "ref": "e87"
+              },
+              {
+                "label": "Field 5",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f5",
+                "disabled": false,
+                "value": "",
+                "ref": "e88"
+              },
+              {
+                "label": "Field 6",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f6",
+                "disabled": false,
+                "value": "",
+                "ref": "e89"
+              },
+              {
+                "label": "Field 7",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f7",
+                "disabled": false,
+                "value": "",
+                "ref": "e90"
+              },
+              {
+                "label": "Field 8",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f8",
+                "disabled": false,
+                "value": "",
+                "ref": "e91"
+              },
+              {
+                "label": "Field 9",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f9",
+                "disabled": false,
+                "value": "",
+                "ref": "e92"
+              },
+              {
+                "label": "Field 10",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f10",
+                "disabled": false,
+                "value": "",
+                "ref": "e93"
+              },
+              {
+                "label": "Field 11",
+                "role": "textbox",
+                "tag": "input",
+                "type": "",
+                "name": "f11",
+                "disabled": false,
+                "value": "",
+                "ref": "e94"
+              }
+            ],
+            "fieldsTruncated": false,
+            "submitControls": []
+          }
+        ],
+        "formsTruncated": false,
+        "tables": [
+          {
+            "headers": [],
+            "columns": [],
+            "rowCount": 25,
+            "rows": [
+              [
+                "Row 0",
+                "0",
+                "Edit 0"
+              ],
+              [
+                "Row 1",
+                "7",
+                "Edit 1"
+              ],
+              [
+                "Row 2",
+                "14",
+                "Edit 2"
+              ],
+              [
+                "Row 3",
+                "21",
+                "Edit 3"
+              ],
+              [
+                "Row 4",
+                "28",
+                "Edit 4"
+              ],
+              [
+                "Row 5",
+                "35",
+                "Edit 5"
+              ],
+              [
+                "Row 6",
+                "42",
+                "Edit 6"
+              ],
+              [
+                "Row 7",
+                "49",
+                "Edit 7"
+              ],
+              [
+                "Row 8",
+                "56",
+                "Edit 8"
+              ],
+              [
+                "Row 9",
+                "63",
+                "Edit 9"
+              ],
+              [
+                "Row 10",
+                "70",
+                "Edit 10"
+              ],
+              [
+                "Row 11",
+                "77",
+                "Edit 11"
+              ],
+              [
+                "Row 12",
+                "84",
+                "Edit 12"
+              ],
+              [
+                "Row 13",
+                "91",
+                "Edit 13"
+              ],
+              [
+                "Row 14",
+                "98",
+                "Edit 14"
+              ],
+              [
+                "Row 15",
+                "105",
+                "Edit 15"
+              ],
+              [
+                "Row 16",
+                "112",
+                "Edit 16"
+              ],
+              [
+                "Row 17",
+                "119",
+                "Edit 17"
+              ],
+              [
+                "Row 18",
+                "126",
+                "Edit 18"
+              ],
+              [
+                "Row 19",
+                "133",
+                "Edit 19"
+              ],
+              [
+                "Row 20",
+                "140",
+                "Edit 20"
+              ],
+              [
+                "Row 21",
+                "147",
+                "Edit 21"
+              ],
+              [
+                "Row 22",
+                "154",
+                "Edit 22"
+              ],
+              [
+                "Row 23",
+                "161",
+                "Edit 23"
+              ],
+              [
+                "Row 24",
+                "168",
+                "Edit 24"
+              ]
+            ],
+            "rowsTruncated": false
+          }
+        ],
+        "tablesTruncated": false,
+        "evidenceLimits": [
+          {
+            "source": "table",
+            "availableDimensions": [],
+            "visibleRowCount": 25,
+            "rowsTruncated": false
+          }
+        ]
+      },
+      "refsCount": 119,
+      "truncated": false,
+      "totalChars": 7427
+    },
+    "snapshot_real": {
+      "median_ms": 538.2,
+      "p95_ms": 556,
+      "min_ms": 531.5,
+      "n": 30
+    },
+    "snapshot_real_chars": 42952,
+    "snapshot_real_fields": {
+      "url": "https://news.ycombinator.com/",
+      "structure": {
+        "forms": [
+          {
+            "method": "get",
+            "fields": [
+              {
+                "label": "q",
+                "role": "textbox",
+                "tag": "input",
+                "type": "text",
+                "name": "q",
+                "disabled": false,
+                "value": ""
+              }
+            ],
+            "fieldsTruncated": false,
+            "submitControls": []
+          }
+        ],
+        "formsTruncated": false,
+        "tables": [
+          {
+            "label": "hnmain",
+            "id": "hnmain",
+            "headers": [],
+            "columns": [],
+            "rowCount": 98,
+            "rows": [
+              [
+                "Hacker Newsnew | past | comments | ask | show | jobs | submitlogin",
+                "",
+                "Hacker Newsnew | past | comments | ask | show | jobs | submit",
+                "login"
+              ],
+              [
+                "",
+                "Hacker Newsnew | past | comments | ask | show | jobs | submit",
+                "login"
+              ],
+              [],
+              [
+                "1.Show HN: Sphinx – a hook that quizzes you on your AI's code before shipping (sphinx-six-theta.vercel.app)62 points by critiquebrowser 2 hours ago | hide | 14 comments2.Matthew Prince on why Cloudflare offers a free version and always will (webmasters.stackexchange.com)37 points by thatslast 1 hour",
+                "1.",
+                "",
+                "Show HN: Sphinx – a hook that quizzes you on your AI's code before shipping (sphinx-six-theta.vercel.app)",
+                "",
+                "62 points by critiquebrowser 2 hours ago | hide | 14 comments",
+                "2.",
+                "",
+                "Matthew Prince on why Cloudflare offers a free version and always will (webmasters.stackexchange.com)",
+                "",
+                "37 points by thatslast 1 hour ago | hide | 15 comments",
+                "3.",
+                "",
+                "How the Elizabeth Holmes documentary “You Can See Everything” is deceiving (readtheprofile.com)",
+                "",
+                "65 points by MaysonL 3 hours ago | hide | 50 comments",
+                "4.",
+                "",
+                "Bleached corals thrive within days when touching healthy neighbour (nature.com)",
+                ""
+              ],
+              [
+                "1.",
+                "",
+                "Show HN: Sphinx – a hook that quizzes you on your AI's code before shipping (sphinx-six-theta.vercel.app)"
+              ],
+              [
+                "",
+                "62 points by critiquebrowser 2 hours ago | hide | 14 comments"
+              ],
+              [],
+              [
+                "2.",
+                "",
+                "Matthew Prince on why Cloudflare offers a free version and always will (webmasters.stackexchange.com)"
+              ],
+              [
+                "",
+                "37 points by thatslast 1 hour ago | hide | 15 comments"
+              ],
+              [],
+              [
+                "3.",
+                "",
+                "How the Elizabeth Holmes documentary “You Can See Everything” is deceiving (readtheprofile.com)"
+              ],
+              [
+                "",
+                "65 points by MaysonL 3 hours ago | hide | 50 comments"
+              ],
+              [],
+              [
+                "4.",
+                "",
+                "Bleached corals thrive within days when touching healthy neighbour (nature.com)"
+              ],
+              [
+                "",
+                "411 points by alkyon 12 hours ago | hide | 91 comments"
+              ],
+              [],
+              [
+                "5.",
+                "",
+                "Show HN: 500 clocks in one 6.3 MB HTML file by Opus 5.5 (tkgally.github.io)"
+              ],
+              [
+                "",
+                "31 points by tkgally 2 hours ago | hide | 8 comments"
+              ],
+              [],
+              [
+                "6.",
+                "",
+                "Lean now ships with verified kernels (leodemoura.github.io)"
+              ],
+              [
+                "",
+                "90 points by matt_d 6 hours ago | hide | 28 comments"
+              ],
+              [],
+              [
+                "7.",
+                "",
+                "The game industry is broken – can we fix it? (edge-online.com)"
+              ],
+              [
+                "",
+                "14 points by mellosouls 1 hour ago | hide | 9 comments"
+              ],
+              [],
+              [
+                "8.",
+                "",
+                "Dam removals are bringing fish back across the northeastern United States (smithsonianmag.com)"
+              ],
+              [
+                "",
+                "253 points by sohkamyung 13 hours ago | hide | 61 comments"
+              ],
+              [],
+              [
+                "9.",
+                "",
+                "DeepSeek-v4.1-Flash-1017 (huggingface.co)"
+              ],
+              [
+                "",
+                "800 points by theykk 22 hours ago | hide | 629 comments"
+              ],
+              [],
+              [
+                "10.",
+                "",
+                "Pele – Mermaid diagrams as themeable SVG (pele.run)"
+              ],
+              [
+                "",
+                "371 points by dchest 14 hours ago | hide | 31 comments"
+              ],
+              [],
+              [
+                "11.",
+                "",
+                "Furifont, a Japanese font that shows furigana (antfu.me)"
+              ],
+              [
+                "",
+                "325 points by plaguna 15 hours ago | hide | 67 comments"
+              ],
+              [],
+              [
+                "12.",
+                "",
+                "A Mole Infiltrated the Highest Ranks of American Militias (propublica.org)"
+              ],
+              [
+                "",
+                "52 points by georgecmu 1 hour ago | hide | 5 comments"
+              ],
+              [],
+              [
+                "13.",
+                "",
+                "Fun Extending the C Preprocessor (davidpriver.com)"
+              ],
+              [
+                "",
+                "8 points by david2ndaccount 2 hours ago | hide | 2 comments"
+              ],
+              [],
+              [
+                "14.",
+                "",
+                "Making chicken transparent using Dorito dust (chillphysicsenjoyer.substack.com)"
+              ],
+              [
+                "",
+                "289 points by crescit_eundo 16 hours ago | hide | 77 comments"
+              ],
+              [],
+              [
+                "15.",
+                "",
+                "NY announces game ownership bill requiring ownership rather than licensing (tomshardware.com)"
+              ],
+              [
+                "",
+                "220 points by guiambros 6 hours ago | hide | 68 comments"
+              ],
+              [],
+              [
+                "16.",
+                "",
+                "The Commodore 64 hardware simulator: break chips and pins, see the results (github.com/antirez)"
+              ]
+            ],
+            "rowsTruncated": true
+          },
+          {
+            "headers": [],
+            "columns": [],
+            "rowCount": 1,
+            "rows": [
+              [
+                "",
+                "Hacker Newsnew | past | comments | ask | show | jobs | submit",
+                "login"
+              ]
+            ],
+            "rowsTruncated": false
+          },
+          {
+            "headers": [],
+            "columns": [],
+            "rowCount": 92,
+            "rows": [
+              [
+                "1.",
+                "",
+                "Show HN: Sphinx – a hook that quizzes you on your AI's code before shipping (sphinx-six-theta.vercel.app)"
+              ],
+              [
+                "",
+                "62 points by critiquebrowser 2 hours ago | hide | 14 comments"
+              ],
+              [],
+              [
+                "2.",
+                "",
+                "Matthew Prince on why Cloudflare offers a free version and always will (webmasters.stackexchange.com)"
+              ],
+              [
+                "",
+                "37 points by thatslast 1 hour ago | hide | 15 comments"
+              ],
+              [],
+              [
+                "3.",
+                "",
+                "How the Elizabeth Holmes documentary “You Can See Everything” is deceiving (readtheprofile.com)"
+              ],
+              [
+                "",
+                "65 points by MaysonL 3 hours ago | hide | 50 comments"
+              ],
+              [],
+              [
+                "4.",
+                "",
+                "Bleached corals thrive within days when touching healthy neighbour (nature.com)"
+              ],
+              [
+                "",
+                "411 points by alkyon 12 hours ago | hide | 91 comments"
+              ],
+              [],
+              [
+                "5.",
+                "",
+                "Show HN: 500 clocks in one 6.3 MB HTML file by Opus 5.5 (tkgally.github.io)"
+              ],
+              [
+                "",
+                "31 points by tkgally 2 hours ago | hide | 8 comments"
+              ],
+              [],
+              [
+                "6.",
+                "",
+                "Lean now ships with verified kernels (leodemoura.github.io)"
+              ],
+              [
+                "",
+                "90 points by matt_d 6 hours ago | hide | 28 comments"
+              ],
+              [],
+              [
+                "7.",
+                "",
+                "The game industry is broken – can we fix it? (edge-online.com)"
+              ],
+              [
+                "",
+                "14 points by mellosouls 1 hour ago | hide | 9 comments"
+              ],
+              [],
+              [
+                "8.",
+                "",
+                "Dam removals are bringing fish back across the northeastern United States (smithsonianmag.com)"
+              ],
+              [
+                "",
+                "253 points by sohkamyung 13 hours ago | hide | 61 comments"
+              ],
+              [],
+              [
+                "9.",
+                "",
+                "DeepSeek-v4.1-Flash-1017 (huggingface.co)"
+              ],
+              [
+                "",
+                "800 points by theykk 22 hours ago | hide | 629 comments"
+              ],
+              [],
+              [
+                "10.",
+                "",
+                "Pele – Mermaid diagrams as themeable SVG (pele.run)"
+              ],
+              [
+                "",
+                "371 points by dchest 14 hours ago | hide | 31 comments"
+              ],
+              [],
+              [
+                "11.",
+                "",
+                "Furifont, a Japanese font that shows furigana (antfu.me)"
+              ],
+              [
+                "",
+                "325 points by plaguna 15 hours ago | hide | 67 comments"
+              ],
+              [],
+              [
+                "12.",
+                "",
+                "A Mole Infiltrated the Highest Ranks of American Militias (propublica.org)"
+              ],
+              [
+                "",
+                "52 points by georgecmu 1 hour ago | hide | 5 comments"
+              ],
+              [],
+              [
+                "13.",
+                "",
+                "Fun Extending the C Preprocessor (davidpriver.com)"
+              ],
+              [
+                "",
+                "8 points by david2ndaccount 2 hours ago | hide | 2 comments"
+              ],
+              [],
+              [
+                "14.",
+                "",
+                "Making chicken transparent using Dorito dust (chillphysicsenjoyer.substack.com)"
+              ],
+              [
+                "",
+                "289 points by crescit_eundo 16 hours ago | hide | 77 comments"
+              ],
+              [],
+              [
+                "15.",
+                "",
+                "NY announces game ownership bill requiring ownership rather than licensing (tomshardware.com)"
+              ],
+              [
+                "",
+                "220 points by guiambros 6 hours ago | hide | 68 comments"
+              ],
+              [],
+              [
+                "16.",
+                "",
+                "The Commodore 64 hardware simulator: break chips and pins, see the results (github.com/antirez)"
+              ],
+              [
+                "",
+                "174 points by antirez 13 hours ago | hide | 25 comments"
+              ],
+              [],
+              [
+                "17.",
+                "",
+                "Notes on the Complex Roots of Unity (thegreenplace.net)"
+              ],
+              [
+                "",
+                "4 points by sks_15 1 hour ago | hide | discuss"
+              ]
+            ],
+            "rowsTruncated": true
+          },
+          {
+            "headers": [],
+            "columns": [],
+            "rowCount": 1,
+            "rows": [
+              [
+                ""
+              ]
+            ],
+            "rowsTruncated": false
+          }
+        ],
+        "tablesTruncated": false,
+        "evidenceLimits": [
+          {
+            "source": "table",
+            "tableId": "hnmain",
+            "tableLabel": "hnmain",
+            "availableDimensions": [],
+            "visibleRowCount": 98,
+            "rowsTruncated": true
+          },
+          {
+            "source": "table",
+            "availableDimensions": [],
+            "visibleRowCount": 1,
+            "rowsTruncated": false
+          },
+          {
+            "source": "table",
+            "availableDimensions": [],
+            "visibleRowCount": 92,
+            "rowsTruncated": true
+          },
+          {
+            "source": "table",
+            "availableDimensions": [],
+            "visibleRowCount": 1,
+            "rowsTruncated": false
+          }
+        ]
+      },
+      "refsCount": 224,
+      "truncated": false,
+      "totalChars": 42952
+    },
+    "memory_mb": 845,
+    "flow": {
+      "median_ms": 1196.7,
+      "p95_ms": 1216.2,
+      "min_ms": 1193.1,
+      "n": 15
+    },
+    "signals": {
+      "ua": "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0",
+      "webdriver": false,
+      "plugins": 5,
+      "langs": [
+        "en-US",
+        "en"
+      ],
+      "platform": "Linux x86_64",
+      "hw": 2,
+      "screen": [
+        1920,
+        1080
+      ],
+      "outer": [
+        1920,
+        1053
+      ],
+      "tz": "UTC",
+      "globals": [],
+      "fetchNative": true,
+      "consoleNative": true,
+      "domMarkers": 0,
+      "webgl": "Intel(R) HD Graphics, or similar"
+    }
+  }
+}
