@@ -212,18 +212,38 @@ public:
         std::string fmt = fmt_;
         [webView takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage* img, NSError* err) {
             if (!img) return cb(false, err ? str(err.localizedDescription) : "Unable to capture screenshot");
-            NSInteger pw = MAX(1, (NSInteger)llround(rect.size.width * dpr * scale)), ph = MAX(1, (NSInteger)llround(rect.size.height * dpr * scale));
-            NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:pw pixelsHigh:ph bitsPerSample:8 samplesPerPixel:4
-                                                                              hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-            rep.size = NSMakeSize(pw, ph);
-            [NSGraphicsContext saveGraphicsState];
-            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-            [img drawInRect:NSMakeRect(0, 0, pw, ph)];
-            [NSGraphicsContext restoreGraphicsState];
-            NSData* d = fmt == "jpeg" ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor : @(quality / 100.0)}]
-                                      : [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            cb(true, str([d base64EncodedStringWithOptions:0]));
+            cb(true, encode(img, rect.size.width * dpr * scale, rect.size.height * dpr * scale, fmt, quality));
         }];
+    }
+    /// `img` drawn at pw × ph pixels, as base64 PNG or JPEG.
+    static std::string encode(NSImage* img, double pw_, double ph_, const std::string& fmt, int quality) {
+        NSInteger pw = MAX(1, (NSInteger)llround(pw_)), ph = MAX(1, (NSInteger)llround(ph_));
+        NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:pw pixelsHigh:ph bitsPerSample:8 samplesPerPixel:4
+                                                                          hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        rep.size = NSMakeSize(pw, ph);
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        [img drawInRect:NSMakeRect(0, 0, pw, ph)];
+        [NSGraphicsContext restoreGraphicsState];
+        NSData* d = fmt == "jpeg" ? [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor : @(quality / 100.0)}]
+                                  : [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        return str([d base64EncodedStringWithOptions:0]);
+    }
+    /// Screencast frames come from the window server: the compositor's output, so CSS animations driven by the
+    /// compositor show (WebKit's own snapshot renders the layer model and freezes them). Needs the window on a
+    /// display — headless windows sit below the desktop picture for this (showTab). Falls back to the snapshot.
+    void castCapture(const std::string& fmt, int quality, double scale, std::function<void(bool, std::string)> cb) override {
+        static SEL sel = NSSelectorFromString(@"_windowSnapshotInRect:withOptions:");
+        if (window.isVisible && !window.isMiniaturized && [webView respondsToSelector:sel]) {
+            // The rect is in the window server's global space: origin at the top left of the primary display.
+            NSRect onScreen = [window convertRectToScreen:[webView convertRect:webView.bounds toView:nil]];
+            CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+            CGRect r = CGRectMake(onScreen.origin.x, top - NSMaxY(onScreen), onScreen.size.width, onScreen.size.height);
+            NSImage* img = ((NSImage * (*)(::id, SEL, CGRect, CGWindowImageOption)) objc_msgSend)(
+                webView, sel, r, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution);
+            if (img && img.size.width > 0) return cb(true, encode(img, webView.bounds.size.width * scale, webView.bounds.size.height * scale, fmt, quality));
+        }
+        screenshot(ViewRect{}, scale, fmt, quality, std::move(cb));
     }
     void pdf(std::function<void(bool, std::string)> cb) override {
         [webView createPDFWithConfiguration:[WKPDFConfiguration new] completionHandler:^(NSData* d, NSError* err) {
@@ -314,7 +334,12 @@ public:
         [webView evaluateJavaScript:@"0" inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(::id, NSError*) { cb(); }];
     }
     void setViewport(double w, double h) override {
-        if (w > 0 && h > 0) [window setContentSize:NSMakeSize(w, h + kToolbar)];
+        if (w <= 0 || h <= 0) return;
+        [window setContentSize:NSMakeSize(w, h + kToolbar)];
+        // setContentSize keeps the top edge where it was, which lifts a shorter headless window off the bottom of
+        // the display; the window server then refreshed it at ~12 fps instead of ~90 (measured, viewport 800x600).
+        // Back to where showTab put it.
+        if (gBrowser.headless) [window setFrameOrigin:NSScreen.screens.firstObject.frame.origin];
     }
     double backingScale() override { return window.backingScaleFactor; }
     void setUserAgent(const std::string& ua) override { webView.customUserAgent = ua.empty() ? nil : ns(ua); }
@@ -358,8 +383,16 @@ static MacTab* tabFor(WKWebView* wv) {
 
 static void showTab(MacTab* t, bool background) {
     if (gBrowser.headless) {
-        // On screen as far as WebKit is concerned (so it renders and runs rAF), but outside every display.
-        [t->window setFrameOrigin:NSMakePoint(-30000, -30000)];
+        // On a display, so the window server composites it (screencast frames come from there, animations
+        // included), but below the desktop picture: nobody sees it, the mouse goes through it, and Mission
+        // Control and Cmd-` leave it out. Off every display (the old -30000,-30000) it renders but is never
+        // composited, and the window server hands back a blank frame.
+        NSRect screen = NSScreen.screens.firstObject.frame;
+        [t->window setFrameOrigin:screen.origin];
+        t->window.level = CGWindowLevelForKey(kCGDesktopWindowLevelKey) - 1;
+        t->window.ignoresMouseEvents = YES;
+        t->window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
+                                       NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorFullScreenAuxiliary;
         [t->window orderFrontRegardless];
         return;
     }
@@ -604,6 +637,20 @@ void quit() { [NSApp terminate:nil]; }
 
 void post(std::function<void()> fn) {
     dispatch_async(dispatch_get_main_queue(), ^{ fn(); });
+}
+
+void busy(bool on) {
+    static int count = 0;
+    static id<NSObject> activity;
+    count += on ? 1 : -1;
+    if (count == 1 && on && !activity)
+        activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
+                                                                reason:@"anoa-engine screencast"];
+    if (count <= 0 && activity) { [NSProcessInfo.processInfo endActivity:activity]; activity = nil; count = 0; }
+}
+
+void later(int ms, std::function<void()> fn) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ fn(); });
 }
 
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background) {

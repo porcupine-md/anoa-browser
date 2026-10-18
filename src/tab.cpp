@@ -139,6 +139,10 @@ void Tab::release() {
 
 void Tab::lifecycle(const char* name) {
     gBrowser.emit(this, "Page.lifecycleEvent", {{"frameId", id}, {"loaderId", loaderId}, {"name", name}, {"timestamp", mono()}});
+    if (!casts.empty()) {   // a new document needs its mutation watch back
+        evalJS(0, "globalThis.__wkcdp && __wkcdp.castWatch(true)");
+        castWake();
+    }
 }
 
 void Tab::domContentLoaded() {
@@ -216,7 +220,8 @@ void Tab::onMessage(const std::string& world, const std::string& body) {
     auto from = b.value("world", world);
     for (size_t i = 0; i < worldNames.size(); i++) if (worldNames[i] == from) w = i;
     auto t = b.value("t", "");
-    if (t == "dcl") domContentLoaded();
+    if (t == "dirty") castWake();
+    else if (t == "dcl") domContentLoaded();
     else if (t == "console") {
         gBrowser.emit(this, "Runtime.consoleAPICalled", {
             {"type", b.value("type", "log")}, {"args", json::parse(b.value("args", "[]"), nullptr, false)},
@@ -275,4 +280,90 @@ std::string netErrorText(long code, const std::string& domain) {
     }
     if (domain == "WebKitErrorDomain" && code == 102) return "net::ERR_ABORTED";   // frame load interrupted (download/policy)
     return "net::ERR_FAILED";
+}
+
+// ---------------- screencast ----------------
+//
+// One capture loop per tab, shared by every client casting it. A client gets a frame only once it has acked
+// the previous one (CDP's back-pressure: a slow link lowers the frame rate instead of building a queue) and
+// only if the frame differs from the last one it got — a still page encodes to the same bytes every time, so
+// the check is a hash. With nothing new, captures back off to one a second; input, a DOM mutation, a scroll
+// or a load wakes the loop again.
+
+namespace {
+void castWatch(Tab* t, bool on) {
+    t->evalJS(0, std::string("globalThis.__wkcdp && __wkcdp.castWatch(") + (on ? "true" : "false") + ")");
+    if (on != t->castHeld) { t->castHeld = on; platform::busy(on); }
+}
+
+void castSchedule(Tab* t, int ms) {
+    int gen = ++t->castGen;   // a later schedule supersedes this one
+    std::string tid = t->id;
+    platform::later(ms, [tid, gen] {
+        Tab* t = gBrowser.tab(tid);
+        if (!t || t->castGen != gen) return;
+        std::erase_if(t->casts, [](auto& kv) { return !gBrowser.session(kv.first); });   // client gone
+        if (t->casts.empty()) { castWatch(t, false); return; }
+        const Tab::Cast* want = nullptr;
+        for (auto& [_, c] : t->casts) if (!c.awaitingAck) { want = &c; break; }
+        if (!want || t->castBusy) return;   // an ack, or the capture in flight, reschedules
+        // ponytail: one capture serves every client, sized by the first one ready; per-client sizes if several
+        // viewers with different limits ever matter.
+        std::string fmt = want->format;
+        int quality = want->quality, maxW = want->maxWidth, maxH = want->maxHeight;
+        t->castBusy = true;
+        t->call(0, "({ sx: scrollX, sy: scrollY, vw: innerWidth, vh: innerHeight })", json::object(), std::nullopt,
+                [tid, fmt, quality, maxW, maxH](Result m) {
+            Tab* t = gBrowser.tab(tid);
+            if (!t) return;
+            auto v = m.ok ? m.value : json::object();
+            double vw = v.value("vw", 0.0), vh = v.value("vh", 0.0), scale = 1;
+            if (maxW > 0 && vw > maxW) scale = std::min(scale, maxW / vw);
+            if (maxH > 0 && vh > maxH) scale = std::min(scale, maxH / vh);
+            json meta = {{"offsetTop", 0}, {"pageScaleFactor", 1}, {"deviceWidth", vw}, {"deviceHeight", vh},
+                         {"scrollOffsetX", v.value("sx", 0.0)}, {"scrollOffsetY", v.value("sy", 0.0)}, {"timestamp", wallMs() / 1000.0}};
+            t->castCapture(fmt, quality, scale, [tid, meta](bool ok, std::string data) {
+                Tab* t = gBrowser.tab(tid);
+                if (!t) return;
+                t->castBusy = false;
+                if (!ok) return castSchedule(t, 250);
+                size_t h = std::hash<std::string>{}(data);
+                bool sent = false;
+                for (auto& [key, c] : t->casts) {
+                    if (c.awaitingAck || c.lastHash == h) continue;
+                    Session* s = gBrowser.session(key);
+                    if (!s) continue;
+                    c.awaitingAck = true;
+                    c.lastHash = h;
+                    s->conn->event("Page.screencastFrame", {{"data", data}, {"metadata", meta}, {"sessionId", ++t->castFrame}}, s->id);
+                    sent = true;
+                }
+                t->castIdle = sent ? 0 : t->castIdle + 1;
+                castSchedule(t, sent ? 0 : std::min(1000, 16 << std::min(t->castIdle, 6)));
+            });
+        });
+    });
+}
+}  // namespace
+
+void Tab::castStart(const std::string& sid, const Cast& c) {
+    casts[sid] = c;
+    castWatch(this, true);
+    castWake();
+}
+
+void Tab::castStop(const std::string& sid) {
+    casts.erase(sid);
+    if (casts.empty()) { castGen++; castWatch(this, false); }
+}
+
+void Tab::castAck(const std::string& sid) {
+    if (auto it = casts.find(sid); it != casts.end()) it->second.awaitingAck = false;
+    if (!casts.empty()) castSchedule(this, 0);
+}
+
+void Tab::castWake() {
+    if (casts.empty()) return;
+    castIdle = 0;
+    castSchedule(this, 0);
 }

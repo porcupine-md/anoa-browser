@@ -82,6 +82,9 @@ public:
         webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
 
         if (gBrowser.headless) {
+            // No GPU under Xvfb anyway; without accelerated compositing, CSS animations are painted, so
+            // snapshots (and the screencast) see them instead of a frozen first frame.
+            webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
             // Rendered into an off-screen buffer: nothing is mapped on the display.
             window = gtk_offscreen_window_new();
             gtk_widget_set_size_request(GTK_WIDGET(view), 1280, 800);
@@ -500,7 +503,14 @@ public:
     void setViewport(double w, double h) override {
         if (w <= 0 || h <= 0) return;
         if (gBrowser.headless) gtk_widget_set_size_request(GTK_WIDGET(view), (int)w, (int)h);
-        else gtk_window_resize(GTK_WINDOW(window), (int)w, (int)h + gtk_widget_get_allocated_height(toolbar));
+        else {
+            // Whatever surrounds the view (toolbar, borders, box spacing) is the window size minus the view's.
+            int ww, wh;
+            gtk_window_get_size(GTK_WINDOW(window), &ww, &wh);
+            int extraW = std::max(0, ww - gtk_widget_get_allocated_width(GTK_WIDGET(view)));
+            int extraH = std::max(0, wh - gtk_widget_get_allocated_height(GTK_WIDGET(view)));
+            gtk_window_resize(GTK_WINDOW(window), (int)w + extraW, (int)h + extraH);
+        }
     }
     double backingScale() override { return gtk_widget_get_scale_factor(GTK_WIDGET(view)); }
     void setUserAgent(const std::string& ua) override { webkit_settings_set_user_agent(webkit_web_view_get_settings(view), ua.empty() ? nullptr : ua.c_str()); }
@@ -634,6 +644,16 @@ void run() { gtk_main(); }
 void quit() {
     if (gXvfb > 0) kill(gXvfb, SIGTERM);
     gtk_main_quit();
+}
+
+void busy(bool) {}
+
+void later(int ms, std::function<void()> fn) {
+    g_timeout_add_full(G_PRIORITY_DEFAULT, (guint)std::max(0, ms), +[](gpointer d) -> gboolean {
+        std::unique_ptr<std::function<void()>> f((std::function<void()>*)d);
+        (*f)();
+        return G_SOURCE_REMOVE;
+    }, new std::function<void()>(std::move(fn)), nullptr);
 }
 
 void post(std::function<void()> fn) {

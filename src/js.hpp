@@ -212,6 +212,20 @@ inline const char* kPageHooksJS = R"JS(
   }, true);
   addEventListener('unhandledrejection', e => post({ t: 'exc', d: JSON.stringify(R.exc(e.reason, 'Uncaught (in promise)')) }));
   document.addEventListener('DOMContentLoaded', () => post({ t: 'dcl' }), { once: true });
+  // While a screencast runs: tell the engine the page changed (at most once a frame), so an idle page costs
+  // nothing and a change shows at once.
+  let dirtyQueued = false;
+  const dirty = () => { if (dirtyQueued) return; dirtyQueued = true; requestAnimationFrame(() => { dirtyQueued = false; post({ t: 'dirty' }); }); };
+  R.castWatch = on => {
+    if (on && !R.castObserver) {
+      R.castObserver = new MutationObserver(dirty);
+      R.castObserver.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      addEventListener('scroll', dirty, { capture: true, passive: true });
+    } else if (!on && R.castObserver) {
+      R.castObserver.disconnect(); R.castObserver = null;
+      removeEventListener('scroll', dirty, { capture: true });
+    }
+  };
   for (const m of ['pushState', 'replaceState']) {
     const orig = history[m];
     history[m] = function (...a) { const r = orig.apply(this, a); post({ t: 'samedoc', url: location.href, type: 'historyApi' }); return r; };

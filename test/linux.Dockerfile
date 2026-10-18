@@ -21,4 +21,4 @@ COPY test/*.mjs test/
 COPY test/mcp test/mcp
 # Headless suites run with no DISPLAY at all (anoa-engine starts its own Xvfb); only the windowed
 # smoke/playwright run needs xvfb-run.
-CMD ["sh", "-c", "cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'"]
+CMD ["sh", "-c", "cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && node screencast.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'"]

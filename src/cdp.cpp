@@ -54,6 +54,7 @@ void Browser::added(Tab* t, bool popup) {
 
 void Browser::removed(Tab* t) {
     std::string tid = t->id;
+    if (t->castHeld) { t->castHeld = false; platform::busy(false); }   // closed while being cast
     std::vector<int> drop;
     for (auto& [cid, c] : conns) {
         if (c->root->tabId == tid) { drop.push_back(cid); continue; }
@@ -111,6 +112,16 @@ void Browser::connClosed(int id) {
         if (s->waiting) { s->waiting = false; if (auto t = tab(s->tabId)) t->release(); }
     }
     conns.erase(it);
+}
+
+std::string Browser::sessionKey(Session* s) { return std::to_string(s->conn->id) + ":" + s->id; }
+
+Session* Browser::session(const std::string& key) {
+    auto colon = key.find(':');
+    auto c = conns.find(atoi(key.substr(0, colon).c_str()));
+    if (colon == std::string::npos || c == conns.end()) return nullptr;
+    auto it = c->second->sessions.find(key.substr(colon + 1));
+    return it == c->second->sessions.end() ? nullptr : it->second.get();
 }
 
 bool Browser::isAttached(Tab* t) {
@@ -546,6 +557,17 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
 
     // Page
     if (method == "Page.enable") { s->pageEnabled = true; return ok(); }
+    if (method == "Page.startScreencast") {
+        Tab::Cast c;
+        c.format = p.value("format", "jpeg") == "png" ? "png" : "jpeg";
+        c.quality = std::clamp(p.value("quality", 80), 0, 100);
+        c.maxWidth = p.value("maxWidth", 0);
+        c.maxHeight = p.value("maxHeight", 0);
+        t->castStart(Browser::sessionKey(s), c);
+        return ok();
+    }
+    if (method == "Page.stopScreencast") { t->castStop(Browser::sessionKey(s)); return ok(); }
+    if (method == "Page.screencastFrameAck") { t->castAck(Browser::sessionKey(s)); return ok(); }
     if (method == "Page.disable") { s->pageEnabled = false; return ok(); }
     if (method == "Page.getFrameTree") return ok({{"frameTree", {{"frame", t->frameInfo()}, {"childFrames", json::array()}}}});
     if (method == "Page.getResourceTree")
@@ -705,10 +727,12 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     if (method == "Input.dispatchMouseEvent") {
         auto type = p.value("type", "");
         if (type == "mouseWheel") {
+            t->castWake();
             if (t->wheel(p.value("x", 0.0), p.value("y", 0.0), p.value("deltaX", 0.0), p.value("deltaY", 0.0))) return t->flushInput([r] { r(Result::Ok()); });
             return t->call(0, "(scrollBy(__wkP.deltaX || 0, __wkP.deltaY || 0), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
         }
         t->mouse(type, p.value("x", 0.0), p.value("y", 0.0), p.value("button", "none"), p.value("buttons", 0), p.value("clickCount", 1), p.value("modifiers", 0));
+        t->castWake();
         return t->flushInput([r] { r(Result::Ok()); });
     }
     if (method == "Input.dispatchKeyEvent") {
@@ -716,14 +740,18 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
         if (type == "char")
             return t->call(0, "(document.execCommand('insertText', false, __wkP.text), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
         t->key(type, p.value("key", ""), p.value("code", ""), p.value("text", ""), p.value("unmodifiedText", ""), p.value("modifiers", 0), p.value("autoRepeat", false));
+        t->castWake();
         return t->flushInput([r] { r(Result::Ok()); });
     }
-    if (method == "Input.insertText")
+    if (method == "Input.insertText") {
+        t->castWake();
         return t->call(0, "(document.execCommand('insertText', false, __wkP.text), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
+    }
 
     // Emulation
     if (method == "Emulation.setDeviceMetricsOverride") {
         t->setViewport(p.value("width", 0.0), p.value("height", 0.0));
+        t->castWake();
         t->dsf = p.value("deviceScaleFactor", 0.0);
         t->setEmulation("dpr", t->dsf > 0 ? json(t->dsf) : json(nullptr));
         return ok();

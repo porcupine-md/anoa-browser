@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9); Phase 1 next. Branch `feat/remote-view-inspect`.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10); Phase 2 next. Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -330,4 +330,32 @@ Findings:
    2.50.4, with the v0.1.2 release binary); on Ubuntu 24.04 (2.52.6) the browser hangs at start, headless and
    windowed. → opt-in only (Phase 4).
 6. Windows (WebView2/Chromium) was not measured: it has a native screencast, verified in Phase 1's CI test.
+
+## 10. Phase 1 results (2026-10-19)
+
+Done: `Page.startScreencast` / `stopScreencast` / `screencastFrame` / `screencastFrameAck` on the WebKit
+backends (`src/tab.cpp`, one capture loop per tab, ack-driven, hash-deduplicated, backing off to 1/s when idle
+and woken by input, DOM mutations, scrolls, loads and viewport changes); macOS frames from the window server
+with the headless window below the desktop picture; Linux headless without hardware acceleration; e2e
+`test/screencast.mjs` (11 checks) in CI and the Linux image, headless and windowed.
+
+Found while doing it, all fixed:
+
+- **Two viewers on one tab stole each other's frames**: direct page connections all have session id `""`, so
+  casts keyed by session id collided. Keyed by connection + session now (`Browser::sessionKey`).
+- **macOS App Nap** throttled the hidden app's timers: the screencast swung between ~50 fps and ~2 fps. While a
+  screencast runs the engine holds an `NSProcessInfo` activity (`platform::busy`).
+- **A resized headless window refreshed at ~12 fps** instead of ~90: `setContentSize` keeps the top edge, which
+  lifted the window off the bottom of the display. Re-pinned after every resize.
+- **Windowed Linux viewport was 8 px short** (`set viewport 800 600` gave `innerHeight` 592): the window was
+  sized as viewport + toolbar, missing the rest of the window chrome. Now window size − view size.
+- **Every agent input waited two animation frames** (~40 ms per click/press on macOS, ~60 ms on Linux). The wait
+  is for a page that has not painted yet, so it now runs once per document: MCP click 39 ms → 1.7 ms, press
+  39 → 1.0 ms, 5-step flow 50 → 30 ms (`bench/cli_vs_mcp.mjs`, macOS).
+
+Measured with `test/screencast.mjs` (800×600 viewport, JPEG q50, maxWidth 400, CSS-animated page, acking every
+frame): macOS headless ~75 fps (12/12 runs), Linux headless ≥ 10 fps asserted. Windowed Linux keeps the user's
+hardware acceleration policy, where WebKit's snapshot freezes compositor animations (documented, not asserted).
+Windows: Chromium's own screencast through the CDP proxy — to be confirmed by CI, which is blocked by the
+organisation's GitHub Actions billing.
 

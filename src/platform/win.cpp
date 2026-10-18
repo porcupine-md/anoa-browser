@@ -862,6 +862,11 @@ void init() {}
 void run() {}
 void quit() { PostQuitMessage(0); }
 void post(std::function<void()> fn) { uiPost(std::move(fn)); }
+void busy(bool) {}
+// The shared core's screencast loop is not used on Windows (Chromium casts itself); this only has to link.
+void later(int ms, std::function<void()> fn) {
+    std::thread([ms, fn = std::move(fn)]() mutable { Sleep(ms); uiPost(std::move(fn)); }).detach();
+}
 Tab* createTab(BrowserContext*, const std::string&, bool) { return nullptr; }
 void* createStore(bool, const std::string&) { return nullptr; }
 void destroyStore(void*) {}

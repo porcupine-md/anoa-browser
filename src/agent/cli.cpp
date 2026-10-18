@@ -142,9 +142,11 @@ public:
 
     Result call(const std::string& method, const json& params = json::object()) {
         // Input sent before the page has painted can be dropped; two animation frames is "painted", the
-        // timeout covers a page that never paints (from anoa-browser).
+        // timeout covers a page that never paints (from anoa-browser). Once per document: after that the wait
+        // only slowed every click by two frames (~40 ms) and throttled a stream of input to 25 Hz.
         if (startsWith(method, "Input."))
-            send("Runtime.evaluate", {{"expression", "new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 250); })"},
+            send("Runtime.evaluate", {{"expression", "window.__anoa && __anoa.painted ? 0 : new Promise(r => { requestAnimationFrame(() => "
+                                                     "requestAnimationFrame(() => { if (window.__anoa) __anoa.painted = true; r(); })); setTimeout(r, 250); })"},
                                       {"awaitPromise", true}});
         return send(method, params);
     }

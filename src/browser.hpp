@@ -66,6 +66,22 @@ public:
     json extraHeaders = json::object();    // Network.setExtraHTTPHeaders, applied to navigations
     std::vector<std::function<void()>> whenAnnounced;   // run once the tab is handed to CDP clients
 
+    // ---- screencast (Page.startScreencast), one capture loop per tab ----
+    struct Cast {
+        std::string format = "jpeg";
+        int quality = 80, maxWidth = 0, maxHeight = 0;
+        bool awaitingAck = false;   // a frame is out and the client has not acked it yet
+        size_t lastHash = 0;        // what this client was sent last; an identical frame is not sent again
+    };
+    std::map<std::string, Cast> casts;   // by Browser::sessionKey
+    bool castBusy = false, castHeld = false;   // castHeld: this tab holds platform::busy
+    int castFrame = 0, castIdle = 0, castGen = 0;
+    void castStart(const std::string& sid, const Cast& c);
+    void castStop(const std::string& sid);
+    void castAck(const std::string& sid);
+    /// Something on the page changed (input, a mutation, a scroll, a load): capture soon.
+    void castWake();
+
     virtual ~Tab() = default;
 
     // ---- platform operations ----
@@ -90,6 +106,10 @@ public:
                      const std::string& unmodified, int mods, bool repeat) = 0;
     /// A native wheel event at (x, y). False when the platform has none, and the caller scrolls instead.
     virtual bool wheel(double x, double y, double dx, double dy) { return false; }
+    /// One screencast frame of the viewport at `scale` (CSS px × scale). Default: the screenshot path.
+    virtual void castCapture(const std::string& fmt, int quality, double scale, std::function<void(bool, std::string)> cb) {
+        screenshot(ViewRect{}, scale, fmt, quality, std::move(cb));
+    }
     /// Callback once the page has processed previously sent input.
     virtual void flushInput(std::function<void()> cb) = 0;
     virtual void setViewport(double w, double h) = 0;
@@ -190,6 +210,9 @@ public:
 
     int nextCtx() { return ++ctxSeq; }
     Tab* tab(const std::string& id);
+    /// A session's identity across connections: every direct page connection's root session has id "".
+    static std::string sessionKey(Session* s);
+    Session* session(const std::string& key);
     Tab* tabForWindow(long windowId);
     BrowserContext* context(const json& id);
     Tab* keyTab();
@@ -223,6 +246,11 @@ void run();
 void quit();
 /// Run on the UI thread (callable from any thread).
 void post(std::function<void()> fn);
+/// Run on the UI thread after `ms` milliseconds.
+void later(int ms, std::function<void()> fn);
+/// Counted: while above zero the process must not be throttled (macOS App Nap slows a hidden app's timers
+/// to a crawl, which turned a 50 fps screencast into 2 fps). No-op where there is nothing to hold off.
+void busy(bool on);
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background);
 void* createStore(bool persistent, const std::string& profileDir);
 void destroyStore(void* store);
