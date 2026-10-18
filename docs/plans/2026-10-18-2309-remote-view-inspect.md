@@ -1,0 +1,232 @@
+# Plan: remote view, remote control and element inspection
+
+- Date: 2026-10-18 23:09
+- Status: proposed — waiting for owner sign-off on §8 (open questions)
+- Owner: Eka Tresna Irawan
+- Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
+
+## 1. Goal
+
+Let a person **see** a running anoa-engine browser from anywhere, **drive** it (mouse, keyboard, scroll, typing,
+navigation), and **inspect** it (pick an element, read its DOM, styles, box model, console and network) for
+debugging, with nothing to install on either side:
+
+1. **`/view`** — a web page served from the browser's own port. Open `http://<host>:9222/view` in any browser:
+   live picture of the tab, input goes back to the page, tab bar and address bar on top.
+2. **Inspect** — a pick-element mode and a small inspector panel inside `/view` (Elements, Styles, Box,
+   Console, Network), plus links to the platform's full native inspector where one exists.
+3. **Agent handoff** — an agent can hand the browser to a person (log in, solve a challenge, confirm a
+   payment page) and take it back, and the person can see what the agent sees (its `@e` refs).
+
+The point for agents: debugging a headless run today means screenshots after the fact. With this, the person
+watches the same tab live and points at the element the agent got wrong.
+
+### Non-goals (this plan)
+
+- Full Chrome DevTools frontend parity on the WebKit backends (it needs CSS editing, Debugger, Profiler, …;
+  see §5.4 for what we do instead). Windows gets it for free because WebView2 is Chromium.
+- Audio, video-quality streaming (WebRTC), multi-user permissions beyond "control" / "view only".
+- Recording sessions to video (a later plan can build on the screencast frames).
+
+## 2. What exists today (findings, 2026-10-18)
+
+| Area | State | Notes |
+|---|---|---|
+| Frame capture | `Page.captureScreenshot` on every backend. Measured per frame: ~12 ms macOS (M4), ~45 ms Linux (EPYC, Xvfb). | Enough for 25–60 fps on macOS and ~15–20 fps on Linux if frames are only sent when the page changed. |
+| Screencast | `Page.startScreencast` / `screencastFrame` / `screencastFrameAck` **not implemented** on WebKit. WebView2 (Windows) has it natively. | Phase 1 adds it, so Puppeteer/Playwright screencast works too. |
+| Input | `Input.dispatchMouseEvent` (move/down/up/wheel, real native events since v0.1.2), `Input.dispatchKeyEvent`, `Input.insertText`. | A remote viewer needs nothing more for pointer and keys. Input currently waits two animation frames before every event (~40 ms macOS / ~60 ms Linux, see bench `cli_vs_mcp`); a viewer cannot afford that per mouse move. |
+| DOM | `DOM.getDocument`, `describeNode`, `requestNode`, `resolveNode`, `getBoxModel`, `getContentQuads`, `scrollIntoViewIfNeeded`, `setFileInputFiles`. | Missing for an inspector: `getNodeForLocation`, `requestChildNodes` + `setChildNodes` event, `getOuterHTML`, `querySelector(All)`, attribute/HTML edits, DOM mutation events. |
+| CSS / Overlay | **None.** | Needed for styles and the hover highlight. |
+| Console / network events | Recorded inside the page for the agent CLI (`console`, `errors`, `network`), but **no CDP events** (`Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Network.*`). | The recorder already captures the data; Phase 3 forwards it as events. |
+| Native inspectors | macOS: `webView.inspectable = YES` → Safari ▸ Develop (same machine only). Linux: WebKitGTK can serve its Web Inspector over HTTP (`WEBKIT_INSPECTOR_HTTP_SERVER=host:port`), any browser can open it. Windows: Chromium CDP → Chrome DevTools frontend. | Phase 4 wires these up as "open full inspector". |
+| Network exposure | Server binds `127.0.0.1` only. `--auth-token` guards `/json`, the WebSocket and `/mcp` (header or `?token=`). | Remote use needs an explicit bind option and must refuse to listen beyond loopback without a token (Phase 5). |
+| Prior art | anoa-browser's terminal viewer drives a page through repeated `Page.captureScreenshot` + `Input.*` over CDP (`src/terminal/cdp_frame_backend.cpp`), including a key map from terminal keys to CDP key events. | Port the key map; the transport is the same CDP. |
+
+## 3. Architecture
+
+```
+anoa-engine --headless --port 9222 [--bind 0.0.0.0 --auth-token …]
+  ├─ GET  /view                      viewer page (one embedded HTML+JS file, no dependencies)
+  ├─ GET  /view/inspect              same page, inspector panel open
+  ├─ WS   /devtools/page/<id>        the existing CDP endpoint — the viewer is just a CDP client
+  │        Page.startScreencast ─► Page.screencastFrame (JPEG) ─► Page.screencastFrameAck
+  │        Input.dispatch*           pointer, wheel, keys, insertText
+  │        DOM.* / CSS.* / Overlay.* inspector
+  │        Runtime.consoleAPICalled, Network.* events
+  ├─ GET  /json, /mcp, /setup        unchanged
+  └─ native inspector link           Linux: WebKit Web Inspector over HTTP · Windows: DevTools frontend · macOS: Safari
+```
+
+The viewer is **a plain CDP client in the page**. No second protocol, no server-side viewer logic: everything
+it needs is a CDP method, so every piece is also usable by Puppeteer/Playwright and testable on its own.
+
+### 3.1 Screencast (engine side)
+
+- One capture loop per tab with an active screencast, run on the UI thread.
+- **Ack-driven**: the next frame is captured only after the client acks the previous one (CDP semantics), so a
+  slow link lowers the frame rate instead of building a queue.
+- **Change detection**: skip a frame whose pixels match the last one (cheap hash of a downscaled copy), so an
+  idle page costs nothing. A page change (navigation, DOM mutation, scroll, resize, input) wakes the loop.
+- Parameters per CDP: `format` (jpeg/png), `quality`, `maxWidth`, `maxHeight`, `everyNthFrame`. Metadata
+  carries `deviceWidth/Height`, `pageScaleFactor`, `offsetTop`, `scrollOffsetX/Y`, `timestamp`, which the
+  viewer needs to map a click on the canvas back to page coordinates.
+- Native snapshot per platform: `takeSnapshotWithConfiguration` (macOS), `webkit_web_view_get_snapshot`
+  (Linux), passthrough to Chromium (Windows). JPEG encode: ImageIO (macOS), GdkPixbuf/cairo (Linux).
+- Works in headless and windowed mode.
+
+### 3.2 Viewer (`/view`)
+
+- Single HTML file compiled into the binary (like `/setup`), vanilla JS, ≤ 30 KB.
+- Tab strip (from `/json`), address bar, back / forward / reload, viewport size, "view only" toggle.
+- Canvas shows frames; pointer, wheel, keyboard and text (including IME and paste via `Input.insertText`) are
+  translated to `Input.*` with modifiers. Cursor shape follows the page where cheap (`getComputedStyle(cursor)`
+  on hover is optional).
+- Several viewers may watch one tab; input from any of them reaches the page ("control"), unless the token
+  given is a view-only one (§3.4).
+- Shows connection state, fps and round-trip latency, so a slow link is visible rather than mysterious.
+
+### 3.3 Inspector (inside `/view`)
+
+- **Pick element**: toggle, then hovering the canvas highlights the element under the pointer
+  (`DOM.getNodeForLocation` + `DOM.getBoxModel`, highlight drawn on the viewer canvas — the page is not touched);
+  click selects it.
+- **Elements**: lazy DOM tree (`DOM.getDocument` depth 1, `DOM.requestChildNodes` on expand, live updates from
+  `DOM.childNodeInserted/Removed/attributeModified`), selecting a row highlights it on the canvas.
+- **Details for the selected node**: attributes, outerHTML (copy; edit as a stretch), computed styles
+  (`CSS.getComputedStyleForNode`), matched rules where WebKit can provide them, box model.
+- **Copy for agents**: CSS selector, and the node's `@e` ref if the agent snapshotted it — the person points,
+  the agent gets something it can act on.
+- **Console**: live `Runtime.consoleAPICalled` / `Runtime.exceptionThrown`, plus an evaluate box
+  (`Runtime.evaluate`).
+- **Network**: live list from `Network.requestWillBeSent` / `responseReceived` / `loadingFinished` (method,
+  URL, status, type, time), from the recorder the agent CLI already uses.
+- **Agent refs overlay**: toggle that draws the current `@e` refs over the canvas.
+
+### 3.4 Remote access and security
+
+- `--bind <addr>` (default `127.0.0.1`). Binding anything but loopback **requires** `--auth-token`; the engine
+  refuses to start otherwise.
+- The viewer takes the token once (`/view?token=…`), keeps it in memory, and uses it on the WebSocket; the
+  token is never written into the page DOM or URL history after load.
+- Optional second token `--view-token` that may watch but whose `Input.*`, `Runtime.evaluate` and DOM edits
+  are refused server-side.
+- Origin check stays as today for the WebSocket and `/mcp`; `/view` is served same-origin with its WebSocket.
+- Recommended remote path stays an SSH tunnel or a reverse proxy with TLS; documented, not built in.
+
+### 3.5 Agent handoff
+
+- `anoa-engine view [--open]` prints the viewer URL for the active tab (and opens it locally with `--open`).
+- MCP tool `browser_handoff {message, timeout}`: shows a banner in every viewer of that tab ("the agent asks
+  you to: …  [Done]"), returns the viewer URL to the agent host to show the user, and blocks until a person
+  presses Done or the timeout passes. CLI equivalent `anoa-engine handoff "<message>" [--timeout]`.
+
+## 4. Performance targets
+
+| Metric | macOS (M4) | Linux (EPYC, Xvfb) |
+|---|---|---|
+| Frames per second, 1280×800 JPEG q70, page changing | ≥ 30 | ≥ 15 |
+| Idle page, frames sent per minute | ~0 | ~0 |
+| Pointer → updated frame on screen, localhost | < 80 ms | < 120 ms |
+| Engine CPU while one viewer watches an idle page | < 2 % of a core | < 2 % |
+| Viewer page size | ≤ 30 KB | ≤ 30 KB |
+
+Measured with a new `bench/viewer.mjs` (frame rate, latency from `Input.dispatchMouseEvent` to the first frame
+that shows the change, CPU via `/proc` / `ps`).
+
+## 5. Phases
+
+Every phase ends with its e2e tests green on macOS, Linux and Windows CI, and the existing suites (agent_cli,
+MCP, sweep, playwright, smoke) still green.
+
+### Phase 0 — measure and decide (½ day)
+
+- Measure raw capture + JPEG encode cost per platform at 1280×800 and 1920×1080; change-detection cost.
+- Check `WEBKIT_INSPECTOR_HTTP_SERVER` with the WebKitGTK we ship against (Ubuntu 22.04 and 24.04).
+- Output: numbers in this file; confirm or adjust §4.
+
+### Phase 1 — CDP screencast on WebKit (1–2 days)
+
+- `Page.startScreencast`, `Page.stopScreencast`, `Page.screencastFrame` event, `Page.screencastFrameAck`,
+  `Page.screencastVisibilityChanged`; ack-driven loop with change detection (§3.1).
+- Windows: confirm the CDP proxy passes them through; no engine work expected.
+- Remove the per-event two-frame wait for `Input.*` after the first input on a document (the wait exists for a
+  page that has not painted yet), so a stream of mouse moves is not throttled to 25 Hz.
+- E2E: Puppeteer `page.screencast()` (or a raw CDP client) receives frames, frames stop when idle and resume on
+  change, ack back-pressure holds; existing input tests unchanged.
+
+### Phase 2 — `/view` viewer (2–3 days)
+
+- Viewer page (§3.2) served at `/view`, tab strip from `/json`, address bar, history buttons.
+- Pointer, wheel, keyboard, text, paste; coordinate mapping through frame metadata; resize → viewport.
+- `anoa-engine view [--open]`.
+- E2E (driven by Playwright's Chromium against `/view`, and by anoa-engine itself as a dogfood run): the frame
+  appears; clicking a button on the canvas changes the page; typing fills an input; scrolling scrolls; tab
+  switch shows the other tab; two viewers see the same change.
+
+### Phase 3 — inspector data on WebKit (2–3 days)
+
+- DOM: `getNodeForLocation`, `requestChildNodes` + `setChildNodes`, `getOuterHTML`, `querySelector(All)`,
+  `setAttributeValue`, `removeAttribute`, `setOuterHTML` (stretch), mutation events
+  (`childNodeInserted/Removed`, `attributeModified`, `characterDataModified`) via a MutationObserver in an
+  isolated world.
+- CSS: `enable`, `getComputedStyleForNode`, `getMatchedStylesForNode` (inline + matched rules that are readable
+  from `document.styleSheets`; cross-origin sheets reported as unavailable, not silently dropped).
+- Overlay: `highlightNode`, `hideHighlight`, `setInspectMode` (so Puppeteer/DevTools-style clients work too).
+- Events: `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded`, `Network.requestWillBeSent`,
+  `responseReceived`, `loadingFinished`, `loadingFailed` — fed by the page recorder, only to sessions that
+  enabled the domain.
+- E2E: a CDP client gets the node at a point, walks the tree, sees mutations, reads computed styles; console
+  and network events arrive for a scripted page; nothing is emitted to a session that did not enable it.
+
+### Phase 4 — inspector UI + native inspectors (2–3 days)
+
+- Inspector panel in `/view` (§3.3): pick, Elements, Styles, Box, Console + evaluate, Network, copy selector /
+  `@e` ref, agent-refs overlay.
+- "Open full inspector": Linux starts WebKit's HTTP inspector server on demand (`--inspector-port`, loopback or
+  same bind/token rules) and links to it; Windows links the DevTools frontend at the CDP endpoint; macOS shows
+  how to open Safari ▸ Develop on that machine.
+- E2E: pick an element on the canvas → the tree selects it and the styles show; console line appears live;
+  network row appears for a fetch; copy ref matches what `snapshot -i` printed.
+
+### Phase 5 — remote access, security, handoff (1–2 days)
+
+- `--bind`, refusal without `--auth-token` off loopback, `--view-token` (server-side refusal of input/eval for
+  it), token handling in the viewer (§3.4).
+- `browser_handoff` MCP tool + `anoa-engine handoff` CLI, viewer banner (§3.5).
+- E2E: non-loopback bind without a token exits with a clear error; wrong/missing token gets 401 on `/view`'s
+  WebSocket; view-only token can watch but `Input.*`/`Runtime.evaluate` are refused; handoff blocks until Done
+  and returns; timeout returns an error the agent can read.
+
+### Phase 6 — docs, bench, release
+
+- README section, `help` group `view`, skills doc (`core`) gets the handoff workflow.
+- `bench/viewer.mjs` results against §4.
+- Release (owner sign-off).
+
+## 6. Testing strategy
+
+- New `test/viewer.mjs` (e2e for Phases 1, 2, 4, 5) and `test/inspect.mjs` (CDP-level, Phase 3), added to CI on
+  all three OSes and to `test/linux.Dockerfile`.
+- The viewer is exercised by a real browser (Playwright's Chromium headless shell is already a test dependency)
+  and by anoa-engine viewing itself.
+- `test/sweep.mjs` gains the new CLI/MCP surface (`view`, `handoff`).
+- Effects are checked through an independent probe (as in the sweep), never through the command's own report.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Frame rate on Linux (software rendering under Xvfb) too low | Change detection + ack back-pressure; lower `maxWidth`; measure in Phase 0 before committing to §4. |
+| WebKitGTK HTTP inspector missing or broken on Ubuntu 22.04's WebKitGTK | The built-in inspector covers the debugging basics on every platform; the native link is an extra. |
+| Matched CSS rules are only partly readable from page JS (cross-origin sheets) | Report them as unavailable explicitly; computed styles are always complete. |
+| Exposing control of a logged-in browser on a network | Token required off loopback, view-only token, documented SSH-tunnel path, no listening beyond loopback by default. |
+| DOM mutation events cost on busy pages | Only while a session has `DOM` enabled; batch per animation frame. |
+
+## 8. Open questions for the owner
+
+1. **Remote path**: is an SSH tunnel / reverse proxy enough (bind stays loopback by default, `--bind` opt-in with
+   a mandatory token), or should the engine also serve TLS itself?
+2. **Inspector depth**: is the built-in inspector of §3.3 the target, or should we aim for Chrome DevTools
+   frontend compatibility on WebKit as well (much larger: CSS editing, Debugger, …)?
+3. **Handoff**: in scope for this plan (Phase 5), or later?
+4. **Order**: view + control first (Phases 1–2, usable on their own), then inspect (3–4) — agreed?
