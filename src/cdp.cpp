@@ -570,6 +570,32 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
 
     // Page
     if (method == "Page.enable") { s->pageEnabled = true; return ok(); }
+
+    // Handoff (anoa): the agent asks a person, through every viewer of this tab, and waits for Done.
+    if (method == "Anoa.handoff") {
+        static int seq = 0;
+        auto& h = t->handoff;
+        if (h.active) gBrowser.emit(t, "Anoa.handoffEnded", {{"id", h.id}, {"reason", "replaced"}});
+        h = {++seq, p.value("message", ""), true, false};
+        gBrowser.emit(t, "Anoa.handoffRequested", {{"id", h.id}, {"message", h.message}});
+        return ok({{"id", h.id}});
+    }
+    if (method == "Anoa.getHandoff") {
+        auto& h = t->handoff;
+        return ok({{"active", h.active}, {"id", h.id}, {"message", h.message}});
+    }
+    if (method == "Anoa.handoffState") {
+        auto& h = t->handoff;
+        return ok({{"done", h.id == p.value("id", -1) && h.done}, {"active", h.id == p.value("id", -1) && h.active}});
+    }
+    if (method == "Anoa.handoffDone" || method == "Anoa.handoffCancel") {
+        auto& h = t->handoff;
+        if (!h.active || h.id != p.value("id", -1)) return fail("no such handoff in progress");
+        h.active = false;
+        h.done = method == "Anoa.handoffDone";
+        gBrowser.emit(t, "Anoa.handoffEnded", {{"id", h.id}, {"reason", h.done ? "done" : p.value("reason", "cancelled")}});
+        return ok();
+    }
     if (method == "Page.startScreencast") {
         Tab::Cast c;
         c.format = p.value("format", "jpeg") == "png" ? "png" : "jpeg";

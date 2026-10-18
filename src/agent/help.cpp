@@ -124,6 +124,9 @@ const Group kGroups[] = {
   anoa-engine mcp                      serve every command as an MCP tool over stdio
   anoa-engine view [--open]            the address of the live viewer (watch, drive, inspect)
                                        for this browser; --open shows it in your browser
+  anoa-engine handoff "<message>"      ask a person, in the viewer, to do something (log in,
+      --timeout <ms>                   solve a challenge); returns when they press Done
+                                       (default timeout 300000)
   anoa-engine close                    stop the browser; returns once it is gone
 
   Add --json to any command for machine-readable output.

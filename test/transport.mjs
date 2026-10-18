@@ -59,7 +59,7 @@ await step('--auth-token=auto prints a generated token', async () => {
   try {
     const port = await b.port;
     await new Promise(r => setTimeout(r, 200));
-    const token = /auth token: (\S+)/.exec(b.log())?.[1];
+    const token = /^ {2}token {2}(\S+)/m.exec(b.log())?.[1];   // the startup banner's token line
     assert.ok(token && token.length >= 16, b.log());
     assert.equal((await fetch(`http://127.0.0.1:${port}/json/version?token=${token}`)).status, 200);
   } finally {

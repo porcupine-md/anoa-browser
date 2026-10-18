@@ -251,7 +251,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     int bound = startServer(port);
     gBrowser.port = bound >= 0 ? bound : port;
-    if (bound >= 0) fprintf(stderr, "anoa-engine mcp: browser on 127.0.0.1:%d\n", bound);
+    if (bound >= 0) printBanner(headed ? "windowed, for this MCP client" : "headless, for this MCP client");
     Tab* first = gBrowser.newTab("about:blank");
     auto serve = [] {
         std::thread([] {

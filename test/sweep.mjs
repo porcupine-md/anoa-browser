@@ -490,6 +490,10 @@ step('exec stops at the failing line', ['exec', '-'], ['browser_exec', { script:
 });
 step('view', ['view'], ['browser_view', {}], r => { ok(r); assert.equal(r.text, `http://127.0.0.1:${PORT}/view`); });
 step('view --json', ['view', '--json'], ['browser_view', { json: true }], r => { assert.equal(json(r).url, `http://127.0.0.1:${PORT}/view`); });
+// Nobody presses Done here: the timeout path (the Done path is in viewer.mjs and remote.mjs).
+step('handoff times out without a person', ['handoff', 'please press done', '--timeout', '400'], ['browser_handoff', { message: 'please press done', timeout: 400 }], r => {
+  fails(r); assert.match(r.text, /nobody pressed Done/);
+});
 step('skills list', ['skills', 'list'], ['browser_skills', { what: 'list' }], r => { ok(r); assert.match(r.text, /core/); assert.match(r.text, /commands/); });
 step('skills (no argument)', ['skills'], ['browser_skills', {}], r => { ok(r); assert.match(r.text, /core/); });
 step('skills core', ['skills', 'get', 'core'], ['browser_skills', { what: 'core' }], r => { ok(r); assert.match(r.text, /^# Driving a browser/); });
@@ -542,6 +546,7 @@ const codes = [
   ['unknown command -> 2', anoa('frobnicate').code, 2],
   ['missing argument -> 2', anoa('fill', '#q').code, 2],
   ['command failure -> 1', anoa('click', '#missing').code, 1],
+  ['handoff without a message -> 2', anoa('handoff').code, 2],
 ];
 for (const [n, got, want] of codes) {
   if (got === want) { passed++; console.log(`ok   ${n}`); } else { failed++; console.log(`FAIL ${n}: got ${got}`); }

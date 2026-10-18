@@ -140,7 +140,7 @@ void serve(int fd) {
     std::string host = h.count("host") ? h["host"] : "127.0.0.1";
 
     // DNS-rebinding guard, same rule as Chrome.
-    if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
+    if (!isLocalHost(host) && gBrowser.authToken.empty()) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
 
     // /setup: how to connect, for someone holding only the address. Public, and carries no secret.
     if (path == "/setup") {
@@ -167,6 +167,7 @@ void serve(int fd) {
         }
         if (given != gBrowser.authToken) {
             if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: send the --auth-token as a Bearer token"}})");
+            else if (path == "/view" || path == "/view/") respond(*c, 401, kViewTokenHtml, "text/html; charset=utf-8");
             else respond(*c, 401, "Unauthorized", "text/plain");
             ::close(fd);
             return;
@@ -258,7 +259,8 @@ int startServer(int port) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // ponytail: IPv4 only (--bind 0.0.0.0 / an interface address); add IPv6 when someone needs it.
+    if (inet_pton(AF_INET, gBrowser.bindAddr == "localhost" ? "127.0.0.1" : gBrowser.bindAddr.c_str(), &a.sin_addr) != 1) { ::close(s); return -1; }
     if (bind(s, (sockaddr*)&a, sizeof a) != 0 || listen(s, 64) != 0) { ::close(s); return -1; }
     socklen_t len = sizeof a;
     getsockname(s, (sockaddr*)&a, &len);

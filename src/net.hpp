@@ -67,8 +67,8 @@ inline bool netSendAll(sock_t fd, const std::string& d) {
     return true;
 }
 
-/// Bind 127.0.0.1:port (0 = any free port) and listen. Returns the socket and sets `bound`.
-inline sock_t netListen(int port, int* bound) {
+/// Bind addr:port (0 = any free port; IPv4) and listen. Returns the socket and sets `bound`.
+inline sock_t netListen(int port, int* bound, const std::string& addr = "127.0.0.1") {
     netInit();
     sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
@@ -76,7 +76,7 @@ inline sock_t netListen(int port, int* bound) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (inet_pton(AF_INET, addr == "localhost" ? "127.0.0.1" : addr.c_str(), &a.sin_addr) != 1) { netClose(s); return kBadSock; }
     if (bind(s, (sockaddr*)&a, sizeof a) != 0 || listen(s, 64) != 0) { netClose(s); return kBadSock; }
     socklen_t len = sizeof a;
     getsockname(s, (sockaddr*)&a, &len);

@@ -66,6 +66,9 @@ public:
     json extraHeaders = json::object();    // Network.setExtraHTTPHeaders, applied to navigations
     std::vector<std::function<void()>> whenAnnounced;   // run once the tab is handed to CDP clients
 
+    // ---- handoff: the agent asks a person to do something in this tab (log in, solve a challenge) ----
+    struct Handoff { int id = 0; std::string message; bool active = false, done = false; } handoff;
+
     // ---- screencast (Page.startScreencast), one capture loop per tab ----
     struct Cast {
         std::string format = "jpeg";
@@ -212,6 +215,9 @@ public:
     int port = -1;   // -1 = CDP disabled
     bool headless = false;
     std::string authToken;   // --auth-token; empty = no auth
+    bool tokenGenerated = false;          // made up because --bind went beyond loopback without one
+    std::string bindAddr = "127.0.0.1";   // --bind
+    bool quiet = false;                   // --quiet: no startup banner (the DevTools line stays)
 
     int nextCtx() { return ++ctxSeq; }
     Tab* tab(const std::string& id);
@@ -244,6 +250,23 @@ public:
 };
 
 extern Browser gBrowser;
+
+inline bool isLoopback(const std::string& a) { return startsWith(a, "127.") || a == "localhost" || a == "::1"; }
+
+/// How to reach this browser, after the DevTools line (which Puppeteer/Playwright parse and so stays first and
+/// unchanged): the viewer, MCP and CLI addresses, with the token in each when there is one. On stderr.
+inline void printBanner(const char* mode) {
+    if (gBrowser.quiet || gBrowser.port < 0) return;
+    const std::string& t = gBrowser.authToken;
+    std::string base = "http://127.0.0.1:" + std::to_string(gBrowser.port);
+    fprintf(stderr, "anoa-engine %s \xc2\xb7 %s \xc2\xb7 %s:%d\n", kAppVersion, mode, gBrowser.bindAddr.c_str(), gBrowser.port);
+    fprintf(stderr, "  view   %s/view%s\n", base.c_str(), t.empty() ? "" : ("?token=" + t).c_str());
+    fprintf(stderr, "  mcp    %s/mcp%s\n", base.c_str(), t.empty() ? "" : ("        Authorization: Bearer " + t).c_str());
+    fprintf(stderr, "  cli    %sanoa-engine snapshot -i --port %d\n", t.empty() ? "" : ("ANOA_TOKEN=" + t + " ").c_str(), gBrowser.port);
+    if (!t.empty()) fprintf(stderr, "  token  %s%s\n", t.c_str(), gBrowser.tokenGenerated ? "   (generated: listening beyond this machine needs one)" : "");
+    if (!isLoopback(gBrowser.bindAddr)) fprintf(stderr, "  remote reachable on this machine's addresses, not just 127.0.0.1\n");
+    fflush(stderr);
+}
 
 /// A request that carries an Origin comes from a web page. Allowed: no Origin (CLI, MCP hosts, Playwright),
 /// this server's own pages (the /view viewer, same origin as the Host it asked for), or --remote-allow-origins.

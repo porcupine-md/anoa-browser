@@ -243,6 +243,19 @@ try {
     await v.evaluate("document.querySelector('[data-pane=elements]').click(); document.getElementById('insp').click()");
   });
 
+  // ---- Phase 5: handoff, as the person sees it
+  await step('handoff: the viewer shows the agent\'s request, and Done lets the agent go on', async () => {
+    const agent = spawn(BIN, ['handoff', 'please log in', '--timeout', '20000', '--port', String(A.port)], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = ''; agent.stdout.on('data', d => (out += d));
+    const exited = new Promise(r => agent.on('exit', r));
+    await until(() => v.evaluate("document.getElementById('handoff').classList.contains('on')"), 5000, 'the banner');
+    assert.match(await v.evaluate("document.getElementById('handoffmsg').textContent"), /please log in/);
+    await v.evaluate("document.getElementById('handoffdone').click()");
+    assert.equal(await exited, 0);
+    assert.equal(out.trim(), 'done');
+    await until(async () => !(await v.evaluate("document.getElementById('handoff').classList.contains('on')")), 3000, 'the banner to go');
+  });
+
   await step('fit resizes the page to the viewer', async () => {
     await v.evaluate("document.getElementById('fit').click()");
     const stage = await v.evaluate("(() => { const r = document.getElementById('stage').getBoundingClientRect(); return [Math.floor(r.width), Math.floor(r.height)]; })()");

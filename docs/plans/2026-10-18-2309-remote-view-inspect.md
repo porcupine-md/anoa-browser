@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13); Phase 5 next. Branch `feat/remote-view-inspect`, PR #1.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13), Phase 5 done (§14); Phase 6 next. Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -439,4 +439,34 @@ insert and a removal, console shows a page log and evaluates `6 * 7`, network li
 are drawn after an agent snapshot, the full-inspector text fits the platform.
 
 The viewer page is ~33 KB (target was ≤ 30 KB); left as is — still one request, no dependencies.
+
+## 14. Phase 5 results (2026-10-19)
+
+Done:
+
+- **Startup banner** on every start path (`anoa-engine [--headless]`, `anoa-engine mcp` with its own browser,
+  Windows), on stderr, after the unchanged `DevTools listening on …` line: `view`, `mcp` and `cli` addresses with the
+  token in each when there is one, then `token <t>`; nothing about tokens when none is set; `--quiet` keeps only the
+  DevTools line. (The old bare `auth token: …` line is now the banner's `token` line.)
+- **One token for every door**: `/json*`, the CDP WebSocket, `/mcp` and `/view` share the `--auth-token` check
+  (already so for the first three; `/view` since Phase 2). `/view` without it answers 401 with a small form to type
+  the token (keeps `?tab=`), instead of a bare "Unauthorized". `--auth-token <t>` now also works in the spaced form.
+- **`--bind <addr>`** (IPv4; default 127.0.0.1). Beyond loopback without a token, one is generated and the banner
+  says so — the browser never listens on the network unguarded. With a token set, a `Host` header that is a name
+  (`mybox.lan:9222`) is accepted: the DNS-rebinding guard is for an unguarded door.
+- **Handoff**: `anoa-engine handoff "<message>" [--timeout ms]` and MCP `browser_handoff`. The engine keeps one
+  request per tab (`Anoa.handoff` / `getHandoff` / `handoffState` / `handoffDone` / `handoffCancel`, events
+  `Anoa.handoffRequested` / `handoffEnded`); every viewer of the tab shows a banner with **Done** (also one that
+  connects later), and the command returns when it is pressed (exit 0, `done`) or fails at the timeout (exit 1).
+  Not on Windows yet (its CDP proxy would need the same state; the command reports it cannot hand off).
+
+Found and fixed: `wait --load` could wait out its whole timeout if the engine kept reporting a load after the
+navigation had committed and the new document was complete (seen once in ~10 sweep runs on macOS, not reproducible
+on demand); a moved URL with a complete document now counts as loaded, while a still-provisional navigation (same
+URL, old document) is still waited for.
+
+E2e: `test/remote.mjs` (8 checks: banner with/without token, every door with the token, the /view form, `--quiet`,
+`--bind 0.0.0.0` with a generated token, Host names with and without a token, the `mcp` banner off stdout, handoff
+released by Done from a viewer), one more in `test/viewer.mjs` (the banner in the real viewer and its Done button),
+and the sweep covers `handoff` timing out on CLI, MCP stdio and MCP HTTP, plus its usage error.
 

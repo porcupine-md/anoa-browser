@@ -163,6 +163,14 @@ std::vector<McpTool> build() {
         "The address of the live viewer for this browser: a web page where a person can watch the tab, click and type into it, "
         "and inspect it. Give it to the user when they should see or take over what the browser is doing.",
         schema({{"json", jsonProp()}}), {}, {}, jsonFlag);
+    add("browser_handoff", "handoff",
+        "Hand the browser to a person and wait: every viewer of the tab shows the message with a Done button, and this returns when "
+        "they press it (or fails at the timeout). Use it for what an agent should not do itself — logging in, a CAPTCHA, confirming "
+        "a payment. Give the user the browser_view address and what to do first, then call this.",
+        schema({{"message", prop("string", "What the person should do, shown in the viewer.")},
+                {"timeout", prop("integer", "Give up after this many milliseconds (default 300000).")}, {"json", jsonProp()}},
+               {"message"}),
+        {"message"}, {}, {{"timeout", "--timeout"}, {"json", "--json"}});
     add("browser_close", "close", "Stop the browser. Returns once the process is gone and the port is free.", schema({}));
 
     // --tab: not a flag in argv; the server attaches to the tab it names, as the CLI does.

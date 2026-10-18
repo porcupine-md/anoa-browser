@@ -63,8 +63,11 @@ body { display: flex; flex-direction: column; }
 #coneval { display: flex; border-top: 1px solid var(--line); } #coneval input { flex: 1; background: var(--bg); color: var(--fg); border: 0; padding: 6px 8px; font: 12px ui-monospace, Menlo, monospace; }
 #netlog div { display: grid; grid-template-columns: 46px 40px 50px 1fr; gap: 6px; } #netlog .bad { color: var(--bad); }
 #fullinsp { padding: 8px; color: var(--dim); font: 12px/1.5 system-ui; }
+#handoff { display: none; align-items: center; gap: 10px; padding: 8px 12px; background: #e5c07b; color: #1b1b1b; font-weight: 500; }
+#handoff.on { display: flex; } #handoff span { flex: 1; } #handoff button { height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: #1b1b1b; color: #fff; cursor: pointer; font: inherit; }
 </style></head>
 <body>
+<div id="handoff" role="alert"><span id="handoffmsg"></span><button id="handoffdone">Done</button></div>
 <nav id="tabs" aria-label="Tabs"></nav>
 <div id="bar">
   <button id="back" title="Back" aria-label="Back">&#8592;</button>
@@ -439,7 +442,16 @@ async function select(id) {
 )HTML",
                                   R"HTML(
 // ---- events from the page
+function showHandoff(h) {
+  state.handoff = h && h.active !== false ? { id: h.id, message: h.message } : null;
+  $('handoff').classList.toggle('on', !!state.handoff);
+  $('handoffmsg').textContent = state.handoff ? 'The agent asks you: ' + h.message : '';
+  layout();
+}
+$('handoffdone').onclick = () => { if (state.handoff) fire('Anoa.handoffDone', { id: state.handoff.id }); };
 function inspectorEvent(method, p) {
+  if (method === 'Anoa.handoffRequested') return showHandoff(p);
+  if (method === 'Anoa.handoffEnded') return showHandoff(null);
   if (method === 'Overlay.inspectNodeRequested') {
     call('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [p.backendNodeId] }).then(r => { select(r.nodeIds[0]); setPick(false); }).catch(() => {});
   } else if (method === 'DOM.setChildNodes') setChildren(p.parentId, p.nodes);
@@ -513,6 +525,7 @@ $('insp').onclick = () => {
   if (insp.open) inspectorConnected(); else { setPick(false); fire('Overlay.hideHighlight'); fire('DOM.disable'); }
 };
 async function inspectorConnected() {
+  call('Anoa.getHandoff').then(h => showHandoff(h.active ? h : null)).catch(() => showHandoff(null));
   if (insp.picking) setPick(true);
   if (!insp.open) return;
   reqs.clear(); $('netlog').textContent = '';
@@ -555,6 +568,19 @@ setInterval(() => { if (refsOn) drawRefs(); }, 1000);
 </script>
 </body></html>
 )HTML"};
+
+/// What /view answers (401) when the token is missing or wrong: a place to type it, not a blank page.
+inline const char* kViewTokenHtml = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>anoa-engine view</title><style>
+html,body{margin:0;height:100%;background:#16171a;color:#e8e8e6;font:14px/1.5 system-ui,-apple-system,sans-serif}
+body{display:flex;align-items:center;justify-content:center}form{width:min(360px,90vw)}h1{font-size:18px;margin:0 0 6px}p{color:#9a9ca3;margin:0 0 14px}
+input,button{font:inherit;height:34px;border-radius:6px;border:1px solid #2e3036;background:#1f2125;color:inherit;padding:0 10px}
+input{width:100%;box-sizing:border-box;margin-bottom:8px}button{background:#4b8df8;border-color:#4b8df8;color:#fff;cursor:pointer;width:100%}
+</style></head><body><form id="f"><h1>anoa-engine</h1>
+<p>This browser was started with a token. It is in the browser's startup output (the <b>view</b> line has a ready link).</p>
+<input id="t" type="password" autocomplete="off" autofocus placeholder="Token" aria-label="Token"><button>Open the viewer</button></form>
+<script>f.onsubmit = e => { e.preventDefault(); const q = new URLSearchParams(location.search); q.set('token', t.value.trim()); location.href = '/view?' + q; };</script>
+</body></html>)HTML";
 
 inline std::string viewHtml() {
     std::string s;

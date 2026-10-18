@@ -764,7 +764,7 @@ void serve(sock_t fd) {
     std::string host = h.count("host") ? h["host"] : "127.0.0.1";
     auto done = [&] { netClose(fd); };
 
-    if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); return done(); }
+    if (!isLocalHost(host) && gBrowser.authToken.empty()) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); return done(); }
     if (path == "/setup") {
         respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa-engine</title><h1>anoa-engine</h1>"
                          "<p>CLI: <code>anoa-engine open example.com --host " + host + "</code></p>"
@@ -783,6 +783,7 @@ void serve(sock_t fd) {
         }
         if (given != gBrowser.authToken) {
             if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized"}})");
+            else if (path == "/view" || path == "/view/") respond(*c, 401, kViewTokenHtml, "text/html; charset=utf-8");
             else respond(*c, 401, "Unauthorized", "text/plain");
             return done();
         }
@@ -914,7 +915,7 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     sock_t listener = kBadSock;
     if (gPort >= 0) {
         int bound = 0;
-        listener = netListen(gPort, &bound);
+        listener = netListen(gPort, &bound, gBrowser.bindAddr);
         if (listener == kBadSock) { fprintf(stderr, "anoa-engine: cannot listen on port %d\n", gPort); return 1; }
         gPort = gBrowser.port = bound;
     }
@@ -936,7 +937,7 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
                     if (!readActivePort()) { fprintf(stderr, "anoa-engine: WebView2 DevTools endpoint did not come up\n"); return; }
                     // Same line Chrome prints; puppeteer.launch() waits for it. Printed once the first page exists.
                     fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gPort, gBrowser.id.c_str());
-                    if (!gBrowser.authToken.empty()) fprintf(stderr, "auth token: %s\n", gBrowser.authToken.c_str());
+                    printBanner(gBrowser.headless ? "headless" : "windowed");
                     fflush(stderr);
                     for (;;) {
                         sock_t fd = accept(listener, nullptr, nullptr);

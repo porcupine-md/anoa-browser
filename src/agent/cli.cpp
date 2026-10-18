@@ -497,7 +497,7 @@ int cmdWait(Session& s, Args a) {
     }
     if (!msText.empty()) { sleepMs(toInt(msText)); return kOk; }
 
-    std::string probe, what, e;
+    std::string probe, what, e, loadMovedProbe = "false";
     if (netIdleFlag) {
         // Quiet since the later of the last request and this wait: a request the page makes just after the click
         // that preceded the wait (a debounced search, a delayed fetch) still counts.
@@ -523,6 +523,11 @@ int cmdWait(Session& s, Args a) {
             }
             if (!moved) return kOk;
         }
+        // Done when the document is complete and the engine says no navigation is in flight — or the URL has moved
+        // on and the new document is complete (the navigation has committed; a resource still streaming after the
+        // load must not keep the command waiting to the timeout).
+        probe = "document.readyState === 'complete' && location.href !== " + jsString(startUrl);
+        loadMovedProbe = probe;
         probe = "document.readyState === 'complete'";
         what = "the page to finish loading";
     } else if (!txt.empty()) { probe = "__anoa.hasText(" + jsString(txt) + ").found"; what = "the text \"" + txt + "\""; }
@@ -534,7 +539,11 @@ int cmdWait(Session& s, Args a) {
     auto start = Clock::now();
     while (elapsedMs(start) < budget) {
         auto v = s.evaluate(probe, &e);   // a throwing --fn means "not yet"
-        if (v.is_boolean() && v.get<bool>() && !(loadFlag && engineLoading(s))) return kOk;
+        if (v.is_boolean() && v.get<bool>()) {
+            if (!loadFlag || !engineLoading(s)) return kOk;
+            auto moved = s.evaluate(loadMovedProbe, &e);
+            if (moved.is_boolean() && moved.get<bool>()) return kOk;
+        }
         sleepMs(100);
     }
     return fail("timed out after " + std::to_string(budget) + "ms waiting for " + what);
@@ -804,6 +813,31 @@ int cmdMouse(Session& s, Args a) {
     return r.ok ? kOk : fail("mouse failed: " + r.error);
 }
 
+/// Ask a person, through the viewer, to do something in this tab; return once they press Done (exit 0) or the
+/// timeout passes (exit 1). The person needs the viewer's address — `anoa-engine view` — before this blocks.
+int cmdHandoff(Session& s, Args a, bool json_) {
+    int budget = toInt(takeOption(a, "--timeout", "300000"), 300000);
+    std::string message = join(a, " ");
+    if (message.empty()) return fail("handoff needs a message for the person — try: anoa-engine handoff \"log in, then press Done\"", kUsage);
+    auto r = s.call("Anoa.handoff", {{"message", message}});
+    if (!r.ok || !r.value.contains("id")) return fail("this browser cannot hand off (" + (r.ok ? std::string("no handoff support") : r.error) + ")");
+    int id = r.value.value("id", 0);
+    auto start = Clock::now();
+    while (elapsedMs(start) < budget) {
+        auto st = s.call("Anoa.handoffState", {{"id", id}});
+        if (!st.ok) return fail("the tab went away during the handoff");
+        if (st.value.value("done", false)) {
+            if (json_) printCompact(json{{"done", true}, {"ms", (int)elapsedMs(start)}});
+            else out() << "done\n";
+            return kOk;
+        }
+        if (!st.value.value("active", false)) return fail("the handoff was cancelled or replaced");
+        sleepMs(250);
+    }
+    s.call("Anoa.handoffCancel", {{"id", id}, {"reason", "timeout"}});
+    return fail("nobody pressed Done in the viewer within " + std::to_string(budget / 1000) + "s");
+}
+
 /// The viewer's address for this browser (and tab, when --tab named one); --open hands it to the desktop.
 int cmdView(Session& s, Args a, bool json_) {
     bool open = takeFlag(a, "--open");
@@ -953,6 +987,7 @@ int dispatchVerb(Session& s, const std::string& verb, Args a, bool json_) {
     if (verb == "console" || verb == "errors" || verb == "network") return cmdRecorded(s, verb, a, json_);
     if (verb == "mouse") return cmdMouse(s, a);
     if (verb == "view") return cmdView(s, a, json_);
+    if (verb == "handoff") return cmdHandoff(s, a, json_);
     if (verb == "exec") return cmdExec(s, a, json_);
     if (verb == "close") {
         auto r = s.call("Browser.close");
@@ -973,7 +1008,7 @@ int dispatchVerb(Session& s, const std::string& verb, Args a, bool json_) {
 bool isAgentCommand(const std::string& verb) {
     static const char* verbs[] = {"open", "goto", "snapshot", "click", "fill", "type", "press", "get", "eval", "wait", "scroll",
                                   "back", "forward", "reload", "screenshot", "pdf", "status", "skills", "help", "cookies", "storage",
-                                  "set", "find", "console", "errors", "network", "mouse", "close", "tab", "upload", "exec", "downloads", "view"};
+                                  "set", "find", "console", "errors", "network", "mouse", "close", "tab", "upload", "exec", "downloads", "view", "handoff"};
     for (auto v : verbs) if (verb == v) return true;
     return false;
 }
