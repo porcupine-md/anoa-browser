@@ -209,6 +209,8 @@ void printSnapshot(const json& snap) {
             for (auto& b : st) bits += (bits.empty() ? "" : " ") + text(b);
             line += "  [" + bits + "]";
         }
+        // An unnamed element would end in column padding: tokens for nothing, and MCP (which trims) would differ.
+        line.erase(line.find_last_not_of(' ') + 1);
         out() << line << "\n";
     }
 }
