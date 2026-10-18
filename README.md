@@ -27,6 +27,35 @@ position survive between commands. Same verbs, flags, output and exit codes as
 [anoa-browser](https://github.com/porcupine-md/anoa-browser) (0 ok · 1 failed · 2 usage · 3 no browser).
 `anoa-engine help` lists them all.
 
+## Watch, drive and inspect: `/view`
+
+Every browser serves a viewer at `http://127.0.0.1:9222/view` — open it in any browser, nothing to install:
+
+- the tab live (CDP screencast; CSS animations included), with clicks, keys, scrolls and pastes going back to it;
+  tab strip, address bar, back/forward/reload, **Fit** (page sized to the window), **View only**;
+- **Inspect**: Elements (live tree, hover to highlight, **Pick** an element on the screen; its selector, the agent's
+  `@e` ref, attributes, box, matched and computed styles), Console (with evaluate) and Network;
+- **Refs**: the agent's `@e` refs drawn over the page;
+- **handoff**: an agent asks the person to do something (`anoa-engine handoff "Log in, then press Done"`, MCP
+  `browser_handoff`), the viewer shows it with a Done button, and the agent waits for it.
+
+The startup output says where everything is, with the token in each address when there is one:
+
+```
+DevTools listening on ws://127.0.0.1:9222/devtools/browser/…
+anoa-engine 0.x · headless · 127.0.0.1:9222
+  view   http://127.0.0.1:9222/view?token=…
+  mcp    http://127.0.0.1:9222/mcp        Authorization: Bearer …
+  cli    ANOA_TOKEN=… anoa-engine snapshot -i --port 9222
+  token  …
+```
+
+One token (`--auth-token`) guards CDP, MCP and the viewer; without one, everything works as before. From another
+machine, an SSH tunnel is the simple way (`ssh -L 9222:127.0.0.1:9222 host`, then open the link locally);
+`--bind 0.0.0.0` listens on the network instead, always with a token (one is generated if none is given). The
+engine speaks plain HTTP — put a TLS proxy in front for anything beyond a trusted network. `anoa-engine view` prints
+the viewer's address (`--open` opens it).
+
 MCP — the same commands as tools named `browser_*`:
 
 ```sh
@@ -62,7 +91,9 @@ Prints `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<id>` (same l
 | `--user-data-dir=PATH` | separate persistent profile |
 | `--headless` (also `--headless=new`) | no visible window, no Dock icon, never steals focus |
 | `--download-dir=PATH` | where downloads land (default `~/Downloads`) |
-| `--auth-token=<secret\|auto>` | require `Authorization: Bearer <secret>` (or `?token=`) on `/json`, WebSocket and MCP; `auto` generates and prints one |
+| `--auth-token=<secret\|auto>` | require `Authorization: Bearer <secret>` (or `?token=`) on `/json`, WebSocket, MCP and `/view`; `auto` generates one |
+| `--bind=<addr>` | listen on this IPv4 address (default `127.0.0.1`); beyond loopback a token is always required |
+| `--quiet` | no startup banner (the `DevTools listening` line stays) |
 
 `ANOA_DEBUG=1` logs CDP traffic to stderr (macOS/Linux).
 
@@ -97,9 +128,12 @@ src/platform/win.cpp          Win32 + WebView2, and the CDP proxy in front of it
 
 `puppeteer.launch({ executablePath: '/path/to/anoa-engine' })` passes `--headless` and gets a headless browser.
 
-- macOS: borderless window placed outside every display (WebKit keeps rendering, rAF and screenshots work), accessory app.
+- macOS: borderless window on a display but below the desktop picture (nobody sees it, the mouse goes through it, it
+  is left out of Mission Control) so the window server composites it — screencast frames come from there, CSS
+  animations included; accessory app. App Nap is held off while a screencast runs.
 - Linux: `GtkOffscreenWindow` — nothing is mapped. With no `DISPLAY`, anoa-engine starts a private Xvfb (needs the
-  `xvfb` package) that lives as long as the browser, so servers need no `xvfb-run`.
+  `xvfb` package) that lives as long as the browser, so servers need no `xvfb-run`. Hardware acceleration is off in
+  headless mode (there is no GPU under Xvfb), so CSS animations are painted and show in screenshots and screencasts.
 - Windows: hidden host window, WebView2 kept visible.
 - JavaScript dialogs are dismissed automatically when no CDP client is attached.
 
@@ -108,13 +142,19 @@ src/platform/win.cpp          Win32 + WebView2, and the CDP proxy in front of it
 Target (flatten sessions, auto-attach, waitForDebuggerOnStart, browser contexts), Page (navigate, reload, history,
 lifecycle events, frame tree, isolated worlds, scripts on new document, screenshot, PDF, dialogs, popups), Runtime
 (evaluate, callFunctionOn, getProperties, bindings, console, exceptions), DOM (describe/resolve/quads/box model/scroll/
-file inputs), Input (native mouse + keyboard events), Emulation (viewport, user agent, JS disabled; media + color
-scheme on macOS), cookies (Network/Storage), IO streams. Unsupported methods reply `{}` so clients keep going.
+file inputs, node at a point, child nodes, outer HTML and attribute edits, querySelector, change events), CSS
+(computed, inline and matched styles), Overlay (highlight, inspect mode), screencast, Input (native mouse, wheel and
+keyboard events), Emulation (viewport, device scale, user agent, JS disabled; media + color scheme on macOS), Network
+events for documents, fetch and XHR, cookies (Network/Storage), IO streams. Unsupported methods reply `{}` so clients
+keep going.
 
 ## Known limits
 
-- No request interception (Fetch / `setRequestInterception`); only main-document network events over CDP (the
-  agent `network` command also sees subresources, recorded in the page).
+- No request interception (Fetch / `setRequestInterception`); Network events cover documents, fetch and XHR, without
+  headers or bodies (the agent `network` command also sees subresources, recorded in the page).
+- Windowed Linux keeps the user's GPU settings, where WebKit's snapshot freezes compositor-driven CSS animations in
+  screenshots and the screencast (headless does not have this).
+- `handoff` is not available on Windows yet.
 - `networkidle` (CDP lifecycle) fires right after `load`; the agent `wait --network-idle` tracks fetch/XHR.
 - Full-page screenshots grow the viewport to the page (capped at 16384 px tall).
 - `set offline` / `set headers` are partial on WebKit: offline cuts fetch, XHR and WebSocket in the page; headers apply
@@ -131,6 +171,9 @@ node transport.mjs                              # agent transports + auth
 node --test agent_cli.test.mjs                  # agent CLI (ported anoa-browser suite)
 npx vitest run                                  # MCP over HTTP + CLI/MCP parity (ported)
 node mcp_stdio.mjs                              # MCP over stdio
+node sweep.mjs                                  # every command and tool: CLI, MCP stdio, MCP HTTP
+node screencast.mjs && node viewer.mjs          # CDP screencast; the /view viewer driven from a second browser
+node inspect.mjs && node remote.mjs             # inspector data over CDP; banner, token, --bind, handoff
 node smoke.mjs && node playwright.mjs           # CDP with Puppeteer / Playwright
 # ANOA_BIN=... overrides the binary; ANOA_HEADLESS=1 runs smoke/playwright headless
 

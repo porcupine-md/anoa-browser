@@ -327,8 +327,8 @@ std::string netErrorText(long code, const std::string& domain) {
 // One capture loop per tab, shared by every client casting it. A client gets a frame only once it has acked
 // the previous one (CDP's back-pressure: a slow link lowers the frame rate instead of building a queue) and
 // only if the frame differs from the last one it got — a still page encodes to the same bytes every time, so
-// the check is a hash. With nothing new, captures back off to one a second; input, a DOM mutation, a scroll
-// or a load wakes the loop again.
+// the check is a hash. With nothing new, captures back off to one every two seconds; input, a DOM mutation, a
+// scroll or a load wakes the loop again.
 
 namespace {
 void castWatch(Tab* t, bool on) {
@@ -379,7 +379,10 @@ void castSchedule(Tab* t, int ms) {
                     sent = true;
                 }
                 t->castIdle = sent ? 0 : t->castIdle + 1;
-                castSchedule(t, sent ? 0 : std::min(1000, 16 << std::min(t->castIdle, 6)));
+                // Input, DOM mutations, scrolls and loads wake the loop at once; the back-off only guards changes
+                // that announce themselves in no way (a canvas drawn on a timer, a video starting). 2 s keeps an
+                // idle viewer under 2% of a core (each capture costs ~12 ms on macOS, ~40 ms under Xvfb).
+                castSchedule(t, sent ? 0 : std::min(2000, 16 << std::min(t->castIdle, 7)));
             });
         });
     });

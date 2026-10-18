@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13), Phase 5 done (§14); Phase 6 next. Branch `feat/remote-view-inspect`, PR #1.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13), Phases 0–5 done, Phase 6 done except the release (§15). Windows waits for CI (organisation billing). Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -469,4 +469,30 @@ E2e: `test/remote.mjs` (8 checks: banner with/without token, every door with the
 `--bind 0.0.0.0` with a generated token, Host names with and without a token, the `mcp` banner off stdout, handoff
 released by Done from a viewer), one more in `test/viewer.mjs` (the banner in the real viewer and its Done button),
 and the sweep covers `handoff` timing out on CLI, MCP stdio and MCP HTTP, plus its usage error.
+
+## 15. Phase 6 results (2026-10-19)
+
+Docs: README section "Watch, drive and inspect: `/view`" (viewer, inspector, banner, one token, SSH tunnel vs
+`--bind`, TLS proxy note, handoff), flags table (`--bind`, `--quiet`), headless notes (macOS window below the
+desktop picture and App Nap; Linux headless without hardware acceleration), what works / known limits updated,
+test list. `anoa-engine help view` (new group: `view`, `handoff`, the viewer, the tunnel), `help browser` lists
+`--bind` / `--quiet`, and the `core` skill an agent reads has "When a person has to step in" (view + handoff).
+
+Bench `bench/viewer.mjs` against §4 (`bench/results-viewer-{macos,linux}-2026-10-19.json`):
+
+| Metric | macOS (M4) | Linux (EPYC, Xvfb) | Target |
+|---|---|---|---|
+| fps, 1280×800 JPEG q70, page changing every frame | 81 | 27 | ≥ 30 / ≥ 15 |
+| frames per minute, still page | 0 | 0 | ~0 |
+| engine CPU while one viewer watches a still page | 1.05 % | 1.85 % | < 2 % |
+| click → first frame after it, median / max | 51 / 69 ms | 35 / 44 ms | < 80 / < 120 ms |
+
+To meet the CPU target the idle back-off now tops out at one capture every 2 s (was 1 s, which measured 2.0 % on
+macOS and 3.6 % on Linux): everything that announces itself (input, DOM mutation, scroll, load) still wakes the loop
+at once; only a change with no event at all (a canvas drawn on a timer, a video starting) can take up to 2 s to show.
+
+Open:
+- Release (owner sign-off).
+- Windows: CI is blocked by the organisation's GitHub Actions billing, so the Windows build and the new suites have
+  not run there. Not implemented on Windows: `anoaLoading` for `wait --load`, `handoff`.
 
