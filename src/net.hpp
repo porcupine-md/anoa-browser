@@ -67,6 +67,27 @@ inline bool netSendAll(sock_t fd, const std::string& d) {
     return true;
 }
 
+/// This machine's main IPv4 address (the one its default route leaves from), or "" when there is none. A UDP
+/// "connect" only picks the route; nothing is sent.
+inline std::string netPrimaryIPv4() {
+    netInit();
+    sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == kBadSock) return "";
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(53);
+    inet_pton(AF_INET, "192.0.2.1", &a.sin_addr);   // TEST-NET-1: never answered, only routed
+    std::string ip;
+    if (::connect(s, (sockaddr*)&a, sizeof a) == 0) {
+        sockaddr_in me{};
+        socklen_t len = sizeof me;
+        char buf[INET_ADDRSTRLEN] = {0};
+        if (getsockname(s, (sockaddr*)&me, &len) == 0 && inet_ntop(AF_INET, &me.sin_addr, buf, sizeof buf)) ip = buf;
+    }
+    netClose(s);
+    return ip == "0.0.0.0" ? "" : ip;
+}
+
 /// Bind addr:port (0 = any free port; IPv4) and listen. Returns the socket and sets `bound`.
 inline sock_t netListen(int port, int* bound, const std::string& addr = "127.0.0.1") {
     netInit();

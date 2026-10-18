@@ -9,6 +9,7 @@
 #include <set>
 
 #include "common.hpp"
+#include "net.hpp"
 
 struct Cookie {
     std::string name, value, domain, path = "/";
@@ -258,13 +259,21 @@ inline bool isLoopback(const std::string& a) { return startsWith(a, "127.") || a
 inline void printBanner(const char* mode) {
     if (gBrowser.quiet || gBrowser.port < 0) return;
     const std::string& t = gBrowser.authToken;
-    std::string base = "http://127.0.0.1:" + std::to_string(gBrowser.port);
+    // The addresses have to work from where they are opened: beyond loopback, that is another machine, for which
+    // 127.0.0.1 is itself. Bound to every interface, this machine's main address; bound to one, that one.
+    std::string host = "127.0.0.1";
+    if (!isLoopback(gBrowser.bindAddr)) {
+        std::string ip = gBrowser.bindAddr == "0.0.0.0" ? netPrimaryIPv4() : gBrowser.bindAddr;
+        if (!ip.empty()) host = ip;
+    }
+    std::string base = "http://" + host + ":" + std::to_string(gBrowser.port);
     fprintf(stderr, "anoa-engine %s \xc2\xb7 %s \xc2\xb7 %s:%d\n", kAppVersion, mode, gBrowser.bindAddr.c_str(), gBrowser.port);
     fprintf(stderr, "  view   %s/view%s\n", base.c_str(), t.empty() ? "" : ("?token=" + t).c_str());
     fprintf(stderr, "  mcp    %s/mcp%s\n", base.c_str(), t.empty() ? "" : ("        Authorization: Bearer " + t).c_str());
-    fprintf(stderr, "  cli    %sanoa-engine snapshot -i --port %d\n", t.empty() ? "" : ("ANOA_TOKEN=" + t + " ").c_str(), gBrowser.port);
+    fprintf(stderr, "  cli    %sanoa-engine snapshot -i%s --port %d\n", t.empty() ? "" : ("ANOA_TOKEN=" + t + " ").c_str(),
+            host == "127.0.0.1" ? "" : (" --host " + host).c_str(), gBrowser.port);
     if (!t.empty()) fprintf(stderr, "  token  %s%s\n", t.c_str(), gBrowser.tokenGenerated ? "   (generated: listening beyond this machine needs one)" : "");
-    if (!isLoopback(gBrowser.bindAddr)) fprintf(stderr, "  remote reachable on this machine's addresses, not just 127.0.0.1\n");
+    if (gBrowser.bindAddr == "0.0.0.0") fprintf(stderr, "  remote listening on every address of this machine (127.0.0.1 too); the links use %s\n", host.c_str());
     fflush(stderr);
 }
 

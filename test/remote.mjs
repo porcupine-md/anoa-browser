@@ -81,9 +81,13 @@ try {
     assert.match(b.log(), new RegExp(`· headless · 0\\.0\\.0\\.0:${b.port}`));
     const token = /^ {2}token {2}(\S+) +\(generated/m.exec(b.log())?.[1];
     assert.ok(token, b.log());
-    assert.match(b.log(), /remote reachable on this machine's addresses/);
+    // The links have to work from another machine: they carry this machine's address, not 127.0.0.1.
+    const link = /^ {2}view +(http:\/\/[^/]+)\/view\?token=/m.exec(b.log())?.[1];
+    assert.ok(link && !link.includes('127.0.0.1'), `view link: ${link}`);
+    assert.match(b.log(), /remote listening on every address of this machine/);
     assert.equal((await get(b.port, '/json/list')).status, 401);
     assert.equal((await get(b.port, `/json/list?token=${token}`)).status, 200);
+    assert.equal((await fetch(`${link}/view?token=${token}`)).status, 200, `${link} does not answer`);
   });
 
   await step('with a token, a Host that is a name is accepted; without one, it is refused (DNS rebinding)', async () => {
