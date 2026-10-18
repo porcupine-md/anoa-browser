@@ -106,6 +106,10 @@ public:
     std::unique_ptr<AgentTransport> t;
     std::string host;
     int port = 0;
+    std::string token;              // the browser's --auth-token, when this command was given it
+    std::string tabId;              // anoa id (t1, t2, …) of the tab attached to
+    std::string targetId;           // its CDP target id
+    bool tabChosen = false;         // --tab named it (rather than "the active one")
     std::string sid, why;
     bool tabNotFound = false;
 
@@ -132,6 +136,9 @@ public:
             for (size_t i = 0; i < pages.size(); i++) if (pages[i].value("anoaActive", false)) { chosen = (int)i; break; }
             if (chosen < 0) chosen = 0;
         }
+        tabId = pages[chosen].value("anoaTabId", "");
+        targetId = pages[chosen].value("targetId", "");
+        tabChosen = !tabFilter.empty();
         auto a = t->call("Target.attachToTarget", {{"targetId", pages[chosen].value("targetId", "")}, {"flatten", true}});
         if (!a.ok) { why = a.error; return false; }
         sid = a.value.value("sessionId", "");
@@ -455,6 +462,12 @@ int cmdEval(Session& s, Args a, bool json_) {
     return kOk;
 }
 
+/// The engine's own "a navigation is in flight" for the attached tab (false where it is not reported).
+bool engineLoading(Session& s) {
+    auto r = s.call("Target.getTargetInfo", {{"targetId", s.targetId}});
+    return r.ok && r.value.value("targetInfo", json::object()).value("anoaLoading", false);
+}
+
 int cmdWait(Session& s, Args a) {
     int budget = toInt(takeOption(a, "--timeout", "15000"), 15000);
     std::string state = takeOption(a, "--state"), txt = takeOption(a, "--text"), url = takeOption(a, "--url"), fn = takeOption(a, "--fn");
@@ -494,7 +507,10 @@ int cmdWait(Session& s, Args a) {
         what = "the network to go quiet for " + netIdleMs + "ms";
     } else if (load) {
         // An already-loaded page is watched for a transition first; otherwise `wait --load` right after
-        // a navigating click would return on the old document.
+        // a navigating click would return on the old document. The engine says when a navigation is in flight:
+        // while it is still provisional (DNS, TLS, a redirect, a slow server) the old document is complete at
+        // the old URL, so the page alone cannot tell, and a slow site made this return too early.
+        loadFlag = true;
         auto before = s.evaluate("__anoa.info()", &e);
         std::string startUrl = before.value("url", "");
         if (before.value("ready", "") == "complete") {
@@ -502,7 +518,7 @@ int cmdWait(Session& s, Args a) {
             bool moved = false;
             while (elapsedMs(settle) < 1500 && !moved) {
                 auto now = s.evaluate("__anoa.info()", &e);
-                moved = !now.is_object() || now.value("url", "") != startUrl || now.value("ready", "") != "complete";
+                moved = !now.is_object() || now.value("url", "") != startUrl || now.value("ready", "") != "complete" || engineLoading(s);
                 if (!moved) sleepMs(80);
             }
             if (!moved) return kOk;
@@ -518,7 +534,7 @@ int cmdWait(Session& s, Args a) {
     auto start = Clock::now();
     while (elapsedMs(start) < budget) {
         auto v = s.evaluate(probe, &e);   // a throwing --fn means "not yet"
-        if (v.is_boolean() && v.get<bool>()) return kOk;
+        if (v.is_boolean() && v.get<bool>() && !(loadFlag && engineLoading(s))) return kOk;
         sleepMs(100);
     }
     return fail("timed out after " + std::to_string(budget) + "ms waiting for " + what);
@@ -788,6 +804,38 @@ int cmdMouse(Session& s, Args a) {
     return r.ok ? kOk : fail("mouse failed: " + r.error);
 }
 
+/// The viewer's address for this browser (and tab, when --tab named one); --open hands it to the desktop.
+int cmdView(Session& s, Args a, bool json_) {
+    bool open = takeFlag(a, "--open");
+    auto enc = [](const std::string& v) {
+        std::string o;
+        for (unsigned char ch : v) {
+            if (isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~') o += (char)ch;
+            else { char b[4]; snprintf(b, sizeof b, "%%%02X", ch); o += b; }
+        }
+        return o;
+    };
+    std::string host = s.host.find(':') != std::string::npos ? "[" + s.host + "]" : s.host;
+    std::string url = "http://" + host + ":" + std::to_string(s.port) + "/view", q;
+    if (s.tabChosen && !s.tabId.empty()) q += "tab=" + enc(s.tabId);
+    if (!s.token.empty()) q += (q.empty() ? "" : "&") + std::string("token=") + enc(s.token);
+    if (!q.empty()) url += "?" + q;
+    if (open) {
+        // The URL is built from safe characters only (everything else is percent-encoded), so quoting is enough.
+#ifdef _WIN32
+        std::string cmd = "start \"\" \"" + url + "\"";
+#elif defined(__APPLE__)
+        std::string cmd = "open '" + url + "'";
+#else
+        std::string cmd = "xdg-open '" + url + "' >/dev/null 2>&1 &";
+#endif
+        if (std::system(cmd.c_str()) != 0) return fail("could not open a browser — the viewer is at " + url);
+    }
+    if (json_) printCompact(json{{"url", url}});
+    else out() << url << "\n";
+    return kOk;
+}
+
 int cmdStatus(Session& s, bool json_) {
     std::string e;
     auto v = s.evaluate("__anoa.info()", &e);
@@ -904,6 +952,7 @@ int dispatchVerb(Session& s, const std::string& verb, Args a, bool json_) {
     if (verb == "find") return cmdFind(s, a, json_);
     if (verb == "console" || verb == "errors" || verb == "network") return cmdRecorded(s, verb, a, json_);
     if (verb == "mouse") return cmdMouse(s, a);
+    if (verb == "view") return cmdView(s, a, json_);
     if (verb == "exec") return cmdExec(s, a, json_);
     if (verb == "close") {
         auto r = s.call("Browser.close");
@@ -924,7 +973,7 @@ int dispatchVerb(Session& s, const std::string& verb, Args a, bool json_) {
 bool isAgentCommand(const std::string& verb) {
     static const char* verbs[] = {"open", "goto", "snapshot", "click", "fill", "type", "press", "get", "eval", "wait", "scroll",
                                   "back", "forward", "reload", "screenshot", "pdf", "status", "skills", "help", "cookies", "storage",
-                                  "set", "find", "console", "errors", "network", "mouse", "close", "tab", "upload", "exec", "downloads"};
+                                  "set", "find", "console", "errors", "network", "mouse", "close", "tab", "upload", "exec", "downloads", "view"};
     for (auto v : verbs) if (verb == v) return true;
     return false;
 }
@@ -958,6 +1007,7 @@ int runAgentCommand(std::vector<std::string> args) {
     s.t = std::move(ws);
     s.host = host;
     s.port = port;
+    s.token = token;
     if (!s.attach(tabId)) {
         if (s.tabNotFound) {
             err() << "anoa-engine: " << s.why << "\n      list them with:  anoa-engine tab list --port " << port << "\n";

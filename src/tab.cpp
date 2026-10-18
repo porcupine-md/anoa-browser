@@ -17,7 +17,7 @@ std::string Tab::origin() {
 json Tab::targetInfo() {
     json o = {{"targetId", id}, {"type", "page"}, {"title", title()}, {"url", urlString()},
               {"attached", gBrowser.isAttached(this)}, {"canAccessOpener", false}, {"browserContextId", ctx->id},
-              {"anoaTabId", tabId}, {"anoaActive", gBrowser.activeTab == id}};
+              {"anoaTabId", tabId}, {"anoaActive", gBrowser.activeTab == id}, {"anoaLoading", loading()}};
     if (!tabName.empty()) o["anoaTabName"] = tabName;
     if (!openerId.empty()) o["openerId"] = openerId;
     return o;

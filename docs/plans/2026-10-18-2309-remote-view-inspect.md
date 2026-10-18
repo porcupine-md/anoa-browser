@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10); Phase 2 next. Branch `feat/remote-view-inspect`, PR #1.
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11); Phase 3 next. Branch `feat/remote-view-inspect`, PR #1.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -358,4 +358,27 @@ frame): macOS headless ~75 fps (12/12 runs), Linux headless ≥ 10 fps asserted.
 hardware acceleration policy, where WebKit's snapshot freezes compositor animations (documented, not asserted).
 Windows: Chromium's own screencast through the CDP proxy — to be confirmed by CI, which is blocked by the
 organisation's GitHub Actions billing.
+
+## 11. Phase 2 results (2026-10-19)
+
+Done: `GET /view` (`src/view_html.hpp`, ~14 KB, one file, no dependencies) on the POSIX and Windows servers, behind
+the same `--auth-token` check as everything else; tab strip (from `/json/list`, named tabs shown, `+` opens one),
+address bar, back / forward / reload, Fit (page resized to the viewer), View only; canvas fed by the screencast
+and acked after drawing; pointer (moves coalesced, one in flight), wheel, keys, paste and IME text through
+`Input.*`; the token is read from the link, sent on every request and the WebSocket, and removed from the address
+bar. `anoa-engine view [--open]` and MCP `browser_view` give the address (with `?tab=` when `--tab` named one).
+E2e `test/viewer.mjs` (11 checks): a second anoa-engine opens the viewer and every input is real input to it;
+effects are read off the watched browser. Sweep covers `view` on CLI, MCP stdio and MCP HTTP.
+
+Found while doing it, all fixed:
+
+- **The viewer's WebSocket was refused**: the server rejects any request carrying an `Origin` that is not in
+  `--remote-allow-origins` (so a web page cannot drive the browser). The viewer is served by the same server, so
+  its origin is the server's own; that one is allowed now (`originAllowed`, both servers).
+- **`wait --load` returned too early on a slow site** (the Linux-only "flaky" agent test): while a navigation is
+  still provisional the old document is complete at the old URL, and the page cannot tell; after 1.5 s without a
+  visible change the command gave up and returned on the old page. The engine reports `anoaLoading` in target
+  infos (WKWebView `loading`, `webkit_web_view_is_loading`) and `wait --load` waits it out. Regression check in the
+  sweep with a server that answers after 2.5 s (fails without the fix on all three surfaces). Windows does not
+  report it yet — its CDP proxy needs `NavigationStarting/Completed` tracking, left for when CI can build it.
 

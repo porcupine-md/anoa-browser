@@ -27,7 +27,7 @@ const INDEX_HTML = `<!doctype html><meta name=viewport content="width=device-wid
 <p id=out></p>
 <input id=f type=file multiple aria-label=Files onchange="filelist.textContent=[...this.files].map(f=>f.name+':'+f.size).join(',')">
 <p id=filelist></p>
-<a id=next href="/page2">Next page</a>
+<a id=next href="/page2">Next page</a> <a id=slowlink href="/slow">Slow page</a>
 <input id=keys aria-label=Keys onkeydown="window.__keys=(window.__keys||[]).concat(event.key)">
 <button id=show onclick="setTimeout(()=>{const d=document.createElement('div');d.id='late';d.textContent='late text';document.body.append(d)},300)">Show</button>
 <button id=hide onclick="setTimeout(()=>document.getElementById('gone').remove(),300)">Hide</button><div id=gone>gone soon</div>
@@ -51,6 +51,7 @@ const site = new Worker(`
     const path = req.url.split('?')[0];
     if (path === '/') { res.setHeader('content-type', 'text/html'); return res.end(INDEX_HTML); }
     if (path === '/page2') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><title>Page2</title><p>second page</p>'); }
+    if (path === '/slow') { setTimeout(() => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Slow</title><p>slow page</p>'); }, 2500); return; }
     if (path === '/api') { res.setHeader('content-type', 'application/json'); return res.end('{"ok":"yes"}'); }
     if (path === '/headers') {
       res.setHeader('content-type', 'text/html');
@@ -287,6 +288,10 @@ step('wait --network-idle', ['wait', '--network-idle', '--timeout', '5000'], ['b
   { before: () => probe('(apiout.textContent="", fetchbtn.click(), 1)'), after: r => { ok(r); assert.equal(probe('apiout.textContent'), 'yes'); } });
 step('wait --url', ['wait', '--url', '/page2', '--timeout', '5000'], ['browser_wait', { url: '/page2', timeout: 5000 }],
   { before: () => { reset(); probe('(setTimeout(() => next.click(), 300), 1)'); }, after: r => { ok(r); assert.equal(probe('location.pathname'), '/page2'); } });
+// A navigation still provisional (here: a server that takes 2.5 s to answer) leaves the old document complete
+// at the old URL; wait --load used to give up watching after 1.5 s and return on the old page.
+step('wait --load through a slow navigation', ['wait', '--load'], ['browser_wait', { load: true }],
+  { before: () => { reset(); probe('(slowlink.click(), 1)'); }, after: r => { ok(r); assert.equal(probe('location.pathname'), '/slow'); assert.equal(probe('document.title'), 'Slow'); } });
 step('wait --load', ['wait', '--load'], ['browser_wait', { load: true }], r => { ok(r); assert.equal(probe('document.readyState'), 'complete'); });
 step('wait times out -> failure', ['wait', '--selector', '#never', '--timeout', '300'], ['browser_wait', { selector: '#never', timeout: 300 }], r => fails(r));
 
@@ -483,6 +488,8 @@ step('exec', ['exec', '-'], ['browser_exec', { script: `open ${INDEX}\nfill #q b
 step('exec stops at the failing line', ['exec', '-'], ['browser_exec', { script: `get title\nclick #missing\nfill #q never` }], r => {
   fails(r); assert.match(r.text, /2/); assert.notEqual(probe('q.value'), 'never');
 });
+step('view', ['view'], ['browser_view', {}], r => { ok(r); assert.equal(r.text, `http://127.0.0.1:${PORT}/view`); });
+step('view --json', ['view', '--json'], ['browser_view', { json: true }], r => { assert.equal(json(r).url, `http://127.0.0.1:${PORT}/view`); });
 step('skills list', ['skills', 'list'], ['browser_skills', { what: 'list' }], r => { ok(r); assert.match(r.text, /core/); assert.match(r.text, /commands/); });
 step('skills (no argument)', ['skills'], ['browser_skills', {}], r => { ok(r); assert.match(r.text, /core/); });
 step('skills core', ['skills', 'get', 'core'], ['browser_skills', { what: 'core' }], r => { ok(r); assert.match(r.text, /^# Driving a browser/); });

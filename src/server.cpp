@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "browser.hpp"
+#include "view_html.hpp"
 #include "ws.hpp"
 
 std::string mcpHttp(const std::string& body, int* status);
@@ -166,11 +167,18 @@ void serve(int fd) {
         }
     }
 
+    // The viewer: a page that is a CDP client of this server (src/view_html.hpp).
+    if (path == "/view" || path == "/view/") {
+        respond(*c, 200, viewHtml(), "text/html; charset=utf-8");
+        ::close(fd);
+        return;
+    }
+
     // MCP over Streamable HTTP: one JSON-RPC message per POST, answered with JSON (no SSE).
     if (path == "/mcp") {
         if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); ::close(fd); return; }
         // A web page must not drive the browser: only trusted origins (or none, as from a CLI) get through.
-        if (h.count("origin") && !gBrowser.allowOrigins.count("*") && !gBrowser.allowOrigins.count(h["origin"])) {
+        if (!originAllowed(h, host)) {
             respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed: " + h["origin"]}}}}.dump());
             ::close(fd);
             return;
@@ -195,7 +203,7 @@ void serve(int fd) {
         ::close(fd);
         return;
     }
-    if (h.count("origin") && !gBrowser.allowOrigins.count("*") && !gBrowser.allowOrigins.count(h["origin"])) {
+    if (!originAllowed(h, host)) {
         auto o = h["origin"];
         respond(*c, 403, "Rejected an incoming WebSocket connection from the " + o + " origin. Use the command line flag --remote-allow-origins=" + o +
                          " to allow connections from this origin or --remote-allow-origins=* to allow all origins.", "text/plain");

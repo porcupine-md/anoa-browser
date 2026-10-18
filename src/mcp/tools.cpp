@@ -159,6 +159,10 @@ std::vector<McpTool> build() {
         schema({{"script", prop("string", "The commands, newline separated.")}}, {"script"}));
     add("browser_skills", "skills", "The skill documents this binary carries: 'core' is the workflow, 'commands' the full reference.",
         schema({{"what", enumProp({"list", "core", "commands"}, "Which document. Defaults to listing them.")}}), {"what"});
+    add("browser_view", "view",
+        "The address of the live viewer for this browser: a web page where a person can watch the tab, click and type into it, "
+        "and inspect it. Give it to the user when they should see or take over what the browser is doing.",
+        schema({{"json", jsonProp()}}), {}, {}, jsonFlag);
     add("browser_close", "close", "Stop the browser. Returns once the process is gone and the port is free.", schema({}));
 
     // --tab: not a flag in argv; the server attaches to the tab it names, as the CLI does.

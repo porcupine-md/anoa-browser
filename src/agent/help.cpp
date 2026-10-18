@@ -122,6 +122,8 @@ const Group kGroups[] = {
   anoa-engine exec [file]              run many commands on one connection; `-` or
                                        no argument reads them from stdin
   anoa-engine mcp                      serve every command as an MCP tool over stdio
+  anoa-engine view [--open]            the address of the live viewer (watch, drive, inspect)
+                                       for this browser; --open shows it in your browser
   anoa-engine close                    stop the browser; returns once it is gone
 
   Add --json to any command for machine-readable output.

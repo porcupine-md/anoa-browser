@@ -342,6 +342,7 @@ public:
         if (gBrowser.headless) [window setFrameOrigin:NSScreen.screens.firstObject.frame.origin];
     }
     double backingScale() override { return window.backingScaleFactor; }
+    bool loading() override { return webView.loading; }
     void setUserAgent(const std::string& ua) override { webView.customUserAgent = ua.empty() ? nil : ns(ua); }
     void setMedia(const std::string& m) override { webView.mediaType = m.empty() ? nil : ns(m); }
     void setColorScheme(const std::string& s) override {

@@ -31,6 +31,7 @@
 #include "../browser.hpp"
 #include "../js.hpp"
 #include "../mcp/mcp.hpp"
+#include "../view_html.hpp"
 #include "../ws.hpp"
 
 using Microsoft::WRL::Callback;
@@ -786,7 +787,8 @@ void serve(sock_t fd) {
             return done();
         }
     }
-    bool originOk = !h.count("origin") || gBrowser.allowOrigins.count("*") || gBrowser.allowOrigins.count(h["origin"]);
+    bool originOk = originAllowed(h, host);
+    if (path == "/view" || path == "/view/") { respond(*c, 200, viewHtml(), "text/html; charset=utf-8"); return done(); }
     if (path == "/mcp") {
         if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); return done(); }
         if (!originOk) { respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed"}}}}.dump()); return done(); }

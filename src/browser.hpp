@@ -104,6 +104,8 @@ public:
     virtual void mouse(const std::string& type, double x, double y, const std::string& button, int buttons, int clicks, int mods) = 0;
     virtual void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text,
                      const std::string& unmodified, int mods, bool repeat) = 0;
+    /// A navigation is in flight (from its provisional start to its end) — known here before the page knows.
+    virtual bool loading() { return false; }
     /// A native wheel event at (x, y). False when the platform has none, and the caller scrolls instead.
     virtual bool wheel(double x, double y, double dx, double dy) { return false; }
     /// One screencast frame of the viewport at `scale` (CSS px × scale). Default: the screenshot path.
@@ -236,6 +238,14 @@ public:
 };
 
 extern Browser gBrowser;
+
+/// A request that carries an Origin comes from a web page. Allowed: no Origin (CLI, MCP hosts, Playwright),
+/// this server's own pages (the /view viewer, same origin as the Host it asked for), or --remote-allow-origins.
+inline bool originAllowed(const std::map<std::string, std::string>& headers, const std::string& host) {
+    auto o = headers.find("origin");
+    if (o == headers.end()) return true;
+    return gBrowser.allowOrigins.count("*") || gBrowser.allowOrigins.count(o->second) || o->second == "http://" + host || o->second == "https://" + host;
+}
 
 void dispatch(Session* s, const std::string& method, const json& p, Done r);
 

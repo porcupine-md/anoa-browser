@@ -513,6 +513,7 @@ public:
         }
     }
     double backingScale() override { return gtk_widget_get_scale_factor(GTK_WIDGET(view)); }
+    bool loading() override { return webkit_web_view_is_loading(view); }
     void setUserAgent(const std::string& ua) override { webkit_settings_set_user_agent(webkit_web_view_get_settings(view), ua.empty() ? nullptr : ua.c_str()); }
     void setMedia(const std::string&) override {}        // ponytail: WebKitGTK has no media-type emulation API
     void setColorScheme(const std::string&) override {}  // ponytail: no per-view color-scheme API in WebKitGTK 4.1
