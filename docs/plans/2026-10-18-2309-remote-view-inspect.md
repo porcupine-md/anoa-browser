@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: proposed — token model decided by the owner (§3.4, 2026-10-18); remaining questions in §8
+- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9); Phase 1 next. Branch `feat/remote-view-inspect`.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
@@ -70,8 +70,19 @@ it needs is a CDP method, so every piece is also usable by Puppeteer/Playwright 
 - Parameters per CDP: `format` (jpeg/png), `quality`, `maxWidth`, `maxHeight`, `everyNthFrame`. Metadata
   carries `deviceWidth/Height`, `pageScaleFactor`, `offsetTop`, `scrollOffsetX/Y`, `timestamp`, which the
   viewer needs to map a click on the canvas back to page coordinates.
-- Native snapshot per platform: `takeSnapshotWithConfiguration` (macOS), `webkit_web_view_get_snapshot`
-  (Linux), passthrough to Chromium (Windows). JPEG encode: ImageIO (macOS), GdkPixbuf/cairo (Linux).
+- Native snapshot per platform (revised after Phase 0, §9): WebKit's own snapshot APIs render the layer
+  *model*, so compositor-driven CSS animations (spinners, transitions, carousels) come out frozen on both
+  ports. Therefore:
+  - **macOS**: screencast frames come from the window server (`-[WKWebView _windowSnapshotInRect:withOptions:]`,
+    the compositor's output, animations included). That needs the window on a display: headless windows move
+    from `(-30000, -30000)` to an on-screen spot at a window level below the desktop picture
+    (`kCGDesktopWindowLevel - 1`), mouse-transparent and out of Mission Control — invisible to the user, but
+    composited. `Page.captureScreenshot` keeps `takeSnapshotWithConfiguration` (it handles clips and full page).
+  - **Linux**: headless runs with `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER` (there is no GPU under Xvfb
+    anyway); animations are then painted and `webkit_web_view_get_snapshot` sees them. Windowed mode keeps the
+    user's policy, and screencast falls back to the snapshot (animations may freeze there).
+  - **Windows**: passthrough to Chromium's own screencast.
+  JPEG encode: AppKit/ImageIO (macOS), GdkPixbuf (Linux).
 - Works in headless and windowed mode.
 
 ### 3.2 Viewer (`/view`)
@@ -151,7 +162,9 @@ viewer too.** Set → every door asks for it. Not set → everything works as to
 
 | Metric | macOS (M4) | Linux (EPYC, Xvfb) |
 |---|---|---|
-| Frames per second, 1280×800 JPEG q70, page changing | ≥ 30 | ≥ 15 |
+| Frames per second, 1280×800 JPEG q70, page changing | ≥ 30 (capture alone ≈ 80) | ≥ 15 (capture alone ≈ 27) |
+| Frames per second, 1920×1080 JPEG q70 | ≥ 30 (≈ 55) | ≥ 10 (≈ 14) |
+| Compositor CSS animation visible in the stream | yes | yes (headless) |
 | Idle page, frames sent per minute | ~0 | ~0 |
 | Pointer → updated frame on screen, localhost | < 80 ms | < 120 ms |
 | Engine CPU while one viewer watches an idle page | < 2 % of a core | < 2 % |
@@ -176,6 +189,11 @@ MCP, sweep, playwright, smoke) still green.
 - `Page.startScreencast`, `Page.stopScreencast`, `Page.screencastFrame` event, `Page.screencastFrameAck`,
   `Page.screencastVisibilityChanged`; ack-driven loop with change detection (§3.1).
 - Windows: confirm the CDP proxy passes them through; no engine work expected.
+- macOS: headless window placement below the desktop picture + window-server frames (§3.1); fix the rect
+  mapping found in Phase 0 (content came out offset). Check nothing else changes for headless (visibility,
+  `outerWidth`, focus, the sweep).
+- Linux: hardware acceleration policy `NEVER` in headless; run the suites (WebGL, canvas, video) to confirm
+  nothing depends on compositing.
 - Remove the per-event two-frame wait for `Input.*` after the first input on a document (the wait exists for a
   page that has not painted yet), so a stream of mouse moves is not throttled to 25 Hz.
 - E2E: Puppeteer `page.screencast()` (or a raw CDP client) receives frames, frames stop when idle and resume on
@@ -209,8 +227,9 @@ MCP, sweep, playwright, smoke) still green.
 
 - Inspector panel in `/view` (§3.3): pick, Elements, Styles, Box, Console + evaluate, Network, copy selector /
   `@e` ref, agent-refs overlay.
-- "Open full inspector": Linux starts WebKit's HTTP inspector server on demand (`--inspector-port`, loopback or
-  same bind/token rules) and links to it; Windows links the DevTools frontend at the CDP endpoint; macOS shows
+- "Open full inspector": Linux only where it works — WebKit's HTTP inspector server is fine on WebKitGTK 2.50
+  (Ubuntu 22.04) but makes the browser hang at start on 2.52 (Ubuntu 24.04), so it stays opt-in
+  (`--inspector-port`, loopback or same bind/token rules), off by default, documented with that caveat; Windows links the DevTools frontend at the CDP endpoint; macOS shows
   how to open Safari ▸ Develop on that machine.
 - E2E: pick an element on the canvas → the tree selects it and the styles show; console line appears live;
   network row appears for a fetch; copy ref matches what `snapshot -i` printed.
@@ -257,7 +276,13 @@ MCP, sweep, playwright, smoke) still green.
 
 ## 8. Open questions for the owner
 
-Decided: one token for CDP, MCP and the viewer, shown in a startup banner, optional as today (§3.4).
+Decided (2026-10-18):
+- One token for CDP, MCP and the viewer, shown in a startup banner, optional as today (§3.4).
+- Remote path: SSH tunnel / reverse proxy for TLS; the engine stays plain HTTP, loopback by default, `--bind` opt-in.
+- Inspector: the built-in inspector of §3.3; Chrome DevTools frontend parity on WebKit stays out of scope.
+- Order: view + control first (Phases 1–2), then inspect (3–4). Handoff stays in Phase 5.
+
+The questions below are kept for the record.
 
 1. **Remote path**: SSH tunnel / reverse proxy for TLS (engine stays plain HTTP, loopback by default, `--bind`
    opt-in) — or should the engine serve TLS itself?
@@ -265,3 +290,44 @@ Decided: one token for CDP, MCP and the viewer, shown in a startup banner, optio
    well (much larger: CSS editing, Debugger, …)?
 3. **Handoff**: in scope for this plan (Phase 5), or later?
 4. **Order**: view + control first (Phases 1–2, usable on their own), then inspect (3–4)?
+
+## 9. Phase 0 results (2026-10-18)
+
+Harness: `bench/capture.mjs` (raw CDP, `Page.captureScreenshot` back to back, 30 frames per cell). Results in
+`bench/results-capture-{macos,linux}-2026-10-18.json`. macOS: Apple M4, headless. Linux: AMD EPYC 7302P,
+Ubuntu 24.04 container, WebKitGTK 2.52.6, headless (private Xvfb).
+
+| Size | Format | macOS ms / max fps | Linux ms / max fps | Linux KB |
+|---|---|---|---|---|
+| 1280×800 | PNG | 11.8 / 85 | 49.5 / 20 | 100 |
+| 1280×800 | JPEG q70 | 12.1 / 83 | 37.4 / 27 | 109 |
+| 1280×800 | JPEG q50 | 12.9 / 78 | 37.1 / 27 | 88 |
+| 1920×1080 | PNG | 18.5 / 54 | 87.9 / 11 | 116 |
+| 1920×1080 | JPEG q70 | 18.2 / 55 | 73.1 / 14 | 143 |
+
+Findings:
+
+1. **Capture is fast enough** for the §4 targets at 1280×800 on both; 1080p on Linux tops out around 14 fps, so
+   the Linux target there is ≥ 10.
+2. **A still page encodes to identical bytes every time** (100 % identical on both), so change detection is a
+   hash of the encoded frame — about 0.1 ms. No pixel diffing needed.
+3. **Bug found and fixed: JPEG on macOS came back as PNG.** The async snapshot handler captured the format by
+   reference (an ObjC block keeps a C++ reference as a reference) and read it after it was gone — undefined
+   behaviour, not just a wrong format. Fixed by copying; regression check added to `test/smoke.mjs` (fails
+   without the fix, passes with it).
+4. **Compositor-driven CSS animations are invisible to WebKit snapshots** on macOS and Linux (1 distinct frame
+   in 2 s while a CSS spinner runs; a JS/rAF-driven page gives 100 distinct frames/s). Experiments:
+   - macOS, disabling accelerated compositing (`_acceleratedCompositingEnabled = NO`): the browser does not
+     come up — not an option.
+   - macOS, window-server snapshot (`_windowSnapshotInRect:withOptions:`): windowed 186/186 distinct frames;
+     headless at `(-30000,-30000)` returns a blank image (not composited off-display); headless on-screen
+     **below the desktop picture**: 98 distinct of 174 (animation captured), invisible to the user; alpha 0
+     window: frozen again; alpha 0.01: works but faintly visible — rejected.
+   - Linux, `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`: 53/53 distinct frames, and the page's rAF rate went
+     from 25/s to 49/s under Xvfb.
+   → design change in §3.1, tasks in Phase 1.
+5. **WebKitGTK's HTTP inspector** (`WEBKIT_INSPECTOR_HTTP_SERVER`): serves its page on Ubuntu 22.04 (WebKitGTK
+   2.50.4, with the v0.1.2 release binary); on Ubuntu 24.04 (2.52.6) the browser hangs at start, headless and
+   windowed. → opt-in only (Phase 4).
+6. Windows (WebView2/Chromium) was not measured: it has a native screencast, verified in Phase 1's CI test.
+

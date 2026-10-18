@@ -200,7 +200,7 @@ public:
         [set addObject:ns(name)];
         [u addScriptMessageHandler:gRouter contentWorld:name.empty() ? WKContentWorld.pageWorld : [WKContentWorld worldWithName:ns(name)] name:@"anoa"];
     }
-    void screenshot(ViewRect r, double scale, const std::string& fmt, int quality, std::function<void(bool, std::string)> cb) override {
+    void screenshot(ViewRect r, double scale, const std::string& fmt_, int quality, std::function<void(bool, std::string)> cb) override {
         NSRect rect = r.w > 0 && r.h > 0 ? NSMakeRect(r.x, r.y, r.w, r.h) : webView.bounds;
         NSRect snapRect = rect;
         if (!webView.isFlipped) snapRect.origin.y = webView.bounds.size.height - NSMaxY(rect);
@@ -208,6 +208,8 @@ public:
         cfg.rect = snapRect;
         cfg.afterScreenUpdates = YES;
         double dpr = this->scale();
+        // A block captures a C++ reference as a reference: copy, or the async handler reads a dead string.
+        std::string fmt = fmt_;
         [webView takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage* img, NSError* err) {
             if (!img) return cb(false, err ? str(err.localizedDescription) : "Unable to capture screenshot");
             NSInteger pw = MAX(1, (NSInteger)llround(rect.size.width * dpr * scale)), ph = MAX(1, (NSInteger)llround(rect.size.height * dpr * scale));
