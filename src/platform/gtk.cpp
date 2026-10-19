@@ -212,6 +212,22 @@ public:
     void show(bool background) {
         gtk_widget_show_all(window);
         if (!background && !gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
+        if (gBrowser.headless) activate();
+    }
+    /// An offscreen window never gets keyboard focus from anyone, and WebKit paints the text caret (and answers
+    /// document.hasFocus()) only in a focused view. So the view is told it has focus, the way GTK tells a real one.
+    /// (Told to the toplevel instead, the offscreen window draws an X BadWindow error and the process dies.)
+    void activate() {
+        if (!gBrowser.headless) return;
+        if (!gtk_widget_has_focus(GTK_WIDGET(view))) gtk_widget_grab_focus(GTK_WIDGET(view));
+        GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(view));
+        if (!gw) return;
+        GdkEvent* fe = gdk_event_new(GDK_FOCUS_CHANGE);
+        fe->focus_change.window = GDK_WINDOW(g_object_ref(gw));
+        fe->focus_change.send_event = TRUE;
+        fe->focus_change.in = TRUE;
+        gtk_widget_send_focus_change(GTK_WIDGET(view), fe);
+        gdk_event_free(fe);
     }
 
     void loadChanged(WebKitLoadEvent ev) {
@@ -400,6 +416,7 @@ public:
     void focus() override {
         if (!gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
         gtk_widget_grab_focus(GTK_WIDGET(view));
+        activate();
     }
     static guint state(int m) {
         guint s = 0;
@@ -417,6 +434,7 @@ public:
         GdkEvent* ev;
         if (type == "mousePressed" || type == "mouseReleased") {
             bool press = type == "mousePressed";
+            if (press) activate();
             if (btn == 1) leftDown = press;
             ev = gdk_event_new(press ? (clicks == 2 ? GDK_2BUTTON_PRESS : clicks == 3 ? GDK_3BUTTON_PRESS : GDK_BUTTON_PRESS) : GDK_BUTTON_RELEASE);
             ev->button.window = GDK_WINDOW(g_object_ref(gw));
@@ -469,6 +487,7 @@ public:
         GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(view));
         if (!gw) return;
         if (!gtk_widget_has_focus(GTK_WIDGET(view))) gtk_widget_grab_focus(GTK_WIDGET(view));
+        activate();
         guint keyval = 0;
         if (auto s = special.find(key); s != special.end()) keyval = s->second;
         else {

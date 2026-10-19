@@ -25,6 +25,7 @@ const step = async (name, fn) => { const t = Date.now(); await fn(); console.log
 const pages = {
   '/halves': '<!doctype html><style>html,body{margin:0;height:100%}div{height:50vh}</style><div style="background:#f00"></div><div style="background:#00f"></div>',
   '/still': '<!doctype html><title>still</title><h1 id=h>Still page</h1><button id=b onclick="h.textContent=\'clicked\'" style="font-size:40px">Click</button><div style="height:3000px"></div>',
+  '/input': '<!doctype html><title>input</title><input id=email placeholder=email style="font-size:28px;width:400px;margin:40px">',
   '/spin': '<!doctype html><style>@keyframes s{to{transform:rotate(360deg)}}.x{width:200px;height:200px;margin:40px;background:linear-gradient(90deg,#f00,#00f);animation:s 1s linear infinite}</style><div class=x></div>',
 };
 const site = httpServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] ?? 'nope'); });
@@ -133,16 +134,15 @@ try {
     await a.call('Page.stopScreencast');
   });
 
-  await step('no ack, no next frame (back-pressure), even while the page animates', async () => {
+  await step('without acks the frames stop at two in flight (back-pressure), even while the page animates', async () => {
     await a.goto('/spin');
     a.frames.length = 0; a.drain();
     await a.call('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: 400 });
     await a.nextFrame();
     await sleep(1000);
-    assert.equal(a.frames.length, 1, `${a.frames.length} frames arrived without an ack`);
-    await a.ack(a.frames[0]);
-    await a.nextFrame();   // and the ack releases the next one
-    await a.ack(a.frames.at(-1));
+    assert.equal(a.frames.length, 2, `${a.frames.length} frames arrived without an ack`);
+    await a.nextFrame();   // the second one, sent while the first was still unacked
+    await a.ack(a.frames[0]); await a.ack(a.frames[1]);
     await a.call('Page.stopScreencast');
   });
 
@@ -155,6 +155,22 @@ try {
     // Windowed Linux keeps hardware acceleration (the user's policy), where WebKit's snapshot freezes it.
     if (!HEADLESS && process.platform === 'linux') { console.log(`    (windowed Linux: ${distinct} distinct of ${got.length}, not asserted)`); return; }
     assert.ok(distinct >= 10, `${distinct} distinct frames of ${got.length} in 2s: the animation is frozen`);
+  });
+
+  // In a remote viewer the caret is how a person knows where the text goes. WebKit draws it only in a focused page,
+  // and an offscreen GTK window is focused by nobody unless the engine says so.
+  await step('a clicked input has a blinking caret in the stream (the page has focus)', async () => {
+    await a.goto('/input');
+    const r = await a.evaluate("JSON.stringify(email.getBoundingClientRect())").then(JSON.parse);
+    for (const type of ['mousePressed', 'mouseReleased']) await a.call('Input.dispatchMouseEvent', { type, x: r.x + 20, y: r.y + r.height / 2, button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
+    assert.equal(await a.evaluate('document.activeElement.id'), 'email');
+    if (!HEADLESS && process.platform === 'linux') return;   // xvfb-run has no window manager to focus a real window
+    assert.equal(await a.evaluate('document.hasFocus()'), true, 'the page does not have focus, so no caret is drawn');
+    await a.call('Page.startScreencast', { format: 'png', maxWidth: 600 });
+    const { distinct } = await streamFor(a, 2500);
+    await a.call('Page.stopScreencast');
+    await sleep(200); a.drain();   // blinks in flight at the stop must not count for the next step
+    assert.ok(distinct >= 2, `${distinct} distinct frame(s) of a still page with a focused input: no blinking caret`);
   });
 
   await step('an idle page sends nothing after its frame', async () => {

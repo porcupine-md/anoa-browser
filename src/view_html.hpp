@@ -190,7 +190,7 @@ function connect(t) {
 }
 function startCast() {
   const r = $('stage').getBoundingClientRect(), dpr = devicePixelRatio || 1;
-  fire('Page.startScreencast', { format: 'jpeg', quality: 75, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr) });
+  fire('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr) });
 }
 
 // ---- frames

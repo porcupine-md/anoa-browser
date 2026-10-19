@@ -74,7 +74,7 @@ public:
     struct Cast {
         std::string format = "jpeg";
         int quality = 80, maxWidth = 0, maxHeight = 0;
-        bool awaitingAck = false;   // a frame is out and the client has not acked it yet
+        int inFlight = 0;           // frames sent and not acked yet; up to two, so a capture overlaps the round trip
         size_t lastHash = 0;        // what this client was sent last; an identical frame is not sent again
     };
     std::map<std::string, Cast> casts;   // by Browser::sessionKey

@@ -324,13 +324,18 @@ std::string netErrorText(long code, const std::string& domain) {
 
 // ---------------- screencast ----------------
 //
-// One capture loop per tab, shared by every client casting it. A client gets a frame only once it has acked
-// the previous one (CDP's back-pressure: a slow link lowers the frame rate instead of building a queue) and
+// One capture loop per tab, shared by every client casting it. A client gets a frame only while it has fewer
+// than two unacked (back-pressure: a slow link lowers the frame rate instead of building a queue) and
 // only if the frame differs from the last one it got — a still page encodes to the same bytes every time, so
 // the check is a hash. With nothing new, captures back off to one every two seconds; input, a DOM mutation, a
 // scroll or a load wakes the loop again.
 
 namespace {
+// Frames a client may have unacked. Chrome waits for each ack; over a remote link that makes every frame pay a
+// full round trip (Tailscale ~40 ms) on top of the capture, so two are allowed: the next capture runs while the
+// last frame is on the wire. Still back-pressure: a client that stops acking stops getting frames.
+constexpr int kCastWindow = 2;
+
 void castWatch(Tab* t, bool on) {
     t->evalJS(0, std::string("globalThis.__wkcdp && __wkcdp.castWatch(") + (on ? "true" : "false") + ")");
     if (on != t->castHeld) { t->castHeld = on; platform::busy(on); }
@@ -345,7 +350,7 @@ void castSchedule(Tab* t, int ms) {
         std::erase_if(t->casts, [](auto& kv) { return !gBrowser.session(kv.first); });   // client gone
         if (t->casts.empty()) { castWatch(t, false); return; }
         const Tab::Cast* want = nullptr;
-        for (auto& [_, c] : t->casts) if (!c.awaitingAck) { want = &c; break; }
+        for (auto& [_, c] : t->casts) if (c.inFlight < kCastWindow) { want = &c; break; }
         if (!want || t->castBusy) return;   // an ack, or the capture in flight, reschedules
         // ponytail: one capture serves every client, sized by the first one ready; per-client sizes if several
         // viewers with different limits ever matter.
@@ -370,10 +375,10 @@ void castSchedule(Tab* t, int ms) {
                 size_t h = std::hash<std::string>{}(data);
                 bool sent = false;
                 for (auto& [key, c] : t->casts) {
-                    if (c.awaitingAck || c.lastHash == h) continue;
+                    if (c.inFlight >= kCastWindow || c.lastHash == h) continue;
                     Session* s = gBrowser.session(key);
                     if (!s) continue;
-                    c.awaitingAck = true;
+                    c.inFlight++;
                     c.lastHash = h;
                     s->conn->event("Page.screencastFrame", {{"data", data}, {"metadata", meta}, {"sessionId", ++t->castFrame}}, s->id);
                     sent = true;
@@ -401,7 +406,7 @@ void Tab::castStop(const std::string& sid) {
 }
 
 void Tab::castAck(const std::string& sid) {
-    if (auto it = casts.find(sid); it != casts.end()) it->second.awaitingAck = false;
+    if (auto it = casts.find(sid); it != casts.end()) it->second.inFlight = std::max(0, it->second.inFlight - 1);
     if (!casts.empty()) castSchedule(this, 0);
 }
 
