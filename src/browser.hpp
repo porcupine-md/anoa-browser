@@ -252,6 +252,56 @@ public:
 
 extern Browser gBrowser;
 
+// ---- the token a request carries ----
+inline std::string pctDecode(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '%' && i + 2 < s.size() && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            o += (char)std::stoi(s.substr(i + 1, 2), nullptr, 16);
+            i += 2;
+        } else o += s[i] == '+' ? ' ' : s[i];
+    }
+    return o;
+}
+inline std::string pctEncode(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c;
+        else { char b[4]; snprintf(b, sizeof b, "%%%02X", c); o += b; }
+    }
+    return o;
+}
+/// The viewer keeps the token in a cookie, so a reload does not ask again. One per port: cookies ignore the port,
+/// and two browsers on one host must not overwrite each other's.
+inline std::string tokenCookieName() { return "anoa_token_" + std::to_string(gBrowser.port); }
+/// HttpOnly: no page script reads it. SameSite=Strict: no other site sends it (and the Origin check stands).
+inline std::string tokenCookieHeader() {
+    return "Set-Cookie: " + tokenCookieName() + "=" + pctEncode(gBrowser.authToken) + "; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict\r\n";
+}
+/// The token a request carries: Authorization: Bearer, ?token= (percent-decoded), or the viewer's cookie.
+inline std::string requestToken(const std::map<std::string, std::string>& h, const std::string& query) {
+    auto a = h.find("authorization");
+    if (a != h.end() && startsWith(a->second, "Bearer ")) return a->second.substr(7);
+    for (size_t p = 0; p < query.size();) {
+        size_t q = query.find('&', p);
+        std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
+        if (startsWith(kv, "token=")) return pctDecode(kv.substr(6));
+        p = q == std::string::npos ? query.size() : q + 1;
+    }
+    auto c = h.find("cookie");
+    if (c != h.end()) {
+        std::string want = tokenCookieName() + "=";
+        for (size_t p = 0; p < c->second.size();) {
+            size_t q = c->second.find(';', p);
+            std::string kv = c->second.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            while (!kv.empty() && kv[0] == ' ') kv.erase(0, 1);
+            if (startsWith(kv, want)) return pctDecode(kv.substr(want.size()));
+            p = q == std::string::npos ? c->second.size() : q + 1;
+        }
+    }
+    return "";
+}
+
 inline bool isLoopback(const std::string& a) { return startsWith(a, "127.") || a == "localhost" || a == "::1"; }
 
 /// How to reach this browser, after the DevTools line (which Puppeteer/Playwright parse and so stays first and

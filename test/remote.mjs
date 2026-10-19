@@ -28,9 +28,9 @@ async function start(args) {
   await sleep(300);
   return { port, proc: p, log: () => log };
 }
-/** A raw GET, so the Host header can be anything (fetch will not let it be set). */
-const get = (port, path, host) => new Promise((res, rej) => {
-  const r = request({ host: '127.0.0.1', port, path, headers: host ? { host } : {} }, x => { let b = ''; x.on('data', d => (b += d)); x.on('end', () => res({ status: x.statusCode, body: b })); });
+/** A raw GET, so the Host and Cookie headers can be anything (fetch will not let them be set). */
+const get = (port, path, host, headers = {}) => new Promise((res, rej) => {
+  const r = request({ host: '127.0.0.1', port, path, headers: { ...(host ? { host } : {}), ...headers } }, x => { let b = ''; x.on('data', d => (b += d)); x.on('end', () => res({ status: x.statusCode, body: b, headers: x.headers })); });
   r.on('error', rej); r.end();
 });
 // WebKitGTK's libEGL/DRI3 warnings land on stderr before anything of ours; they are not part of the output.
@@ -69,6 +69,20 @@ try {
     assert.equal(r.status, 401);
     assert.match(r.body, /<input id="t" type="password"/);
     assert.match(r.body, /q\.set\('token'/);
+  });
+
+  await step('the viewer keeps the token in a cookie (HttpOnly, SameSite=Strict, one per port), so a reload needs no token', async () => {
+    const b = await start(['--auth-token=c00k/ie']);   // a "/" too: the query form arrives percent-encoded
+    const r = await get(b.port, '/view?token=c00k%2Fie');
+    assert.equal(r.status, 200, 'a percent-encoded token in ?token= is accepted');
+    const cookie = (r.headers['set-cookie'] || [])[0] || '';
+    assert.match(cookie, new RegExp(`^anoa_token_${b.port}=c00k%2Fie;`));
+    assert.match(cookie, /HttpOnly/); assert.match(cookie, /SameSite=Strict/); assert.match(cookie, /Path=\//);
+    const jar = cookie.split(';')[0];
+    assert.equal((await get(b.port, '/view', null, { cookie: jar })).status, 200, '/view with the cookie alone');
+    assert.equal((await get(b.port, '/json/list', null, { cookie: `other=1; ${jar}` })).status, 200, '/json/list with the cookie alone');
+    assert.equal((await get(b.port, '/json/list', null, { cookie: `anoa_token_${b.port}=wrong` })).status, 401, 'a wrong cookie');
+    assert.equal((await get(b.port, '/json/list', null, { cookie: `anoa_token_1=c00k%2Fie` })).status, 401, "another port's cookie");
   });
 
   await step('--quiet: only the DevTools line', async () => {

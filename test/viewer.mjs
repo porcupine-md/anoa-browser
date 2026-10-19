@@ -285,6 +285,11 @@ try {
     await until(() => w.evaluate('anoaView.connected && anoaView.frames > 0'), 10000, 'the viewer with a token');
     assert.equal(await w.evaluate('location.search'), '', 'the token is still in the address bar');
     assert.ok(!(await w.evaluate('document.documentElement.outerHTML')).includes('v13w-t0k'), 'the token is in the DOM');
+    assert.equal(await w.evaluate('document.cookie'), '', 'page script can read the token cookie');
+    // A reload: no token in the address any more, the cookie carries it.
+    await w.call('Page.reload');
+    await until(async () => (await w.evaluate('document.readyState')) === 'complete' && (await w.evaluate('typeof anoaView')) === 'object', 10000, 'the reload');
+    await until(() => w.evaluate('anoaView.connected && anoaView.frames > 0'), 10000, 'the viewer after a reload, without typing the token');
     w.ws.close();
   });
 } finally {

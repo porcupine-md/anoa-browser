@@ -48,11 +48,11 @@ struct Client {
     }
 };
 
-void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
+void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8", const std::string& extra = "") {
     const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
                        : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
     c.writeAll("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " +
-               std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+               std::to_string(body.size()) + "\r\n" + extra + "Connection: close\r\n\r\n" + body);
     c.close();
 }
 
@@ -155,17 +155,9 @@ void serve(int fd) {
         return;
     }
 
-    // --auth-token: "Authorization: Bearer <token>" or "?token=<token>" on every request.
+    // --auth-token: "Authorization: Bearer <token>", "?token=<token>" or the viewer's cookie, on every request.
     if (!gBrowser.authToken.empty()) {
-        std::string given = h["authorization"];
-        if (startsWith(given, "Bearer ")) given = given.substr(7);
-        for (size_t p = 0; p < query.size();) {
-            size_t q = query.find('&', p);
-            std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
-            if (startsWith(kv, "token=")) given = kv.substr(6);
-            p = q == std::string::npos ? query.size() : q + 1;
-        }
-        if (given != gBrowser.authToken) {
+        if (requestToken(h, query) != gBrowser.authToken) {
             if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: send the --auth-token as a Bearer token"}})");
             else if (path == "/view" || path == "/view/") respond(*c, 401, kViewTokenHtml, "text/html; charset=utf-8");
             else respond(*c, 401, "Unauthorized", "text/plain");
@@ -176,7 +168,7 @@ void serve(int fd) {
 
     // The viewer: a page that is a CDP client of this server (src/view_html.hpp).
     if (path == "/view" || path == "/view/") {
-        respond(*c, 200, viewHtml(), "text/html; charset=utf-8");
+        respond(*c, 200, viewHtml(), "text/html; charset=utf-8", gBrowser.authToken.empty() ? "" : tokenCookieHeader());
         ::close(fd);
         return;
     }

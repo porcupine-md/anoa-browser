@@ -430,11 +430,11 @@ struct Conn {
     void frame(const std::string& text) { send(ws::frame(0x1, text, false)); }
 };
 
-void respond(Conn& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
+void respond(Conn& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8", const std::string& extra = "") {
     const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden"
                        : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
     c.send("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
-           "\r\nConnection: close\r\n\r\n" + body);
+           "\r\n" + extra + "Connection: close\r\n\r\n" + body);
 }
 
 /// GET from WebView2's own endpoint.
@@ -773,15 +773,7 @@ void serve(sock_t fd) {
         return done();
     }
     if (!gBrowser.authToken.empty()) {
-        std::string given = h["authorization"];
-        if (startsWith(given, "Bearer ")) given = given.substr(7);
-        for (size_t p = 0; p < query.size();) {
-            size_t q = query.find('&', p);
-            std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
-            if (startsWith(kv, "token=")) given = kv.substr(6);
-            p = q == std::string::npos ? query.size() : q + 1;
-        }
-        if (given != gBrowser.authToken) {
+        if (requestToken(h, query) != gBrowser.authToken) {
             if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized"}})");
             else if (path == "/view" || path == "/view/") respond(*c, 401, kViewTokenHtml, "text/html; charset=utf-8");
             else respond(*c, 401, "Unauthorized", "text/plain");
@@ -789,7 +781,7 @@ void serve(sock_t fd) {
         }
     }
     bool originOk = originAllowed(h, host);
-    if (path == "/view" || path == "/view/") { respond(*c, 200, viewHtml(), "text/html; charset=utf-8"); return done(); }
+    if (path == "/view" || path == "/view/") { respond(*c, 200, viewHtml(), "text/html; charset=utf-8", gBrowser.authToken.empty() ? "" : tokenCookieHeader()); return done(); }
     if (path == "/mcp") {
         if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); return done(); }
         if (!originOk) { respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed"}}}}.dump()); return done(); }
