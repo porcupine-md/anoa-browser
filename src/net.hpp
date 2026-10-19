@@ -34,6 +34,7 @@ inline void netShutdown(sock_t s) { shutdown(s, SHUT_RDWR); }
 inline void netInit() {}
 #endif
 
+#include <cstdint>
 #include <string>
 
 /// TCP connect to host:port (any address family). kBadSock on failure.

@@ -1,7 +1,7 @@
 # Plan: remote view, remote control and element inspection
 
 - Date: 2026-10-18 23:09
-- Status: in progress — owner decisions in §8 (2026-10-18); Phase 0 done (§9), Phase 1 done (§10), Phase 2 done (§11), Phase 3 done (§12), Phase 4 done (§13), Phases 0–5 done, Phase 6 done except the release (§15). Windows waits for CI (organisation billing). Branch `feat/remote-view-inspect`, PR #1.
+- Status: ready to merge as v0.2.0 — Phases 0–6 done (release waits for sign-off). Windows not built yet: CI is blocked by the organisation's GitHub Actions billing; the Windows sources pass a MinGW syntax check except win.cpp, which needs the MSVC WRL headers.
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-17-1123-agent-headless-cli-mcp.md` (done), v0.1.2
 
