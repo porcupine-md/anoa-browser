@@ -60,6 +60,7 @@ try {
     }
     const mcp = await fetch(`http://127.0.0.1:${b.port}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer b4nner-t0k' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    await mcp.text();
     assert.equal(mcp.status, 200);
   });
 
@@ -101,7 +102,10 @@ try {
     assert.match(b.log(), /remote listening on every address of this machine/);
     assert.equal((await get(b.port, '/json/list')).status, 401);
     assert.equal((await get(b.port, `/json/list?token=${token}`)).status, 200);
-    assert.equal((await fetch(`${link}/view?token=${token}`)).status, 200, `${link} does not answer`);
+    // The body is read to the end: an unread body on a closed connection trips Node's own HTTP parser on Windows.
+    const viaLink = await fetch(`${link}/view?token=${token}`);
+    await viaLink.text();
+    assert.equal(viaLink.status, 200, `${link} does not answer`);
   });
 
   await step('with a token, a Host that is a name is accepted; without one, it is refused (DNS rebinding)', async () => {
