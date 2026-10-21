@@ -496,3 +496,18 @@ Open:
 - Windows: CI is blocked by the organisation's GitHub Actions billing, so the Windows build and the new suites have
   not run there. Not implemented on Windows: `anoaLoading` for `wait --load`, `handoff`.
 
+## 16. Windows, once CI ran (2026-10-21)
+
+After the organisation's Actions minutes were restored, the Windows job built for the first time on this branch
+(no compile errors) and ran every suite. Found and fixed:
+
+- `wait --load` through a slow navigation and `handoff` were not implemented on Windows (6 sweep failures): the tab
+  registry now tracks WebView2 `NavigationStarting`/`NavigationCompleted` as `anoaLoading`, and the CDP proxy answers
+  the `Anoa.handoff*` methods per target and delivers `handoffRequested`/`handoffEnded` to every client of the tab.
+- The back-pressure check assumed the WebKit engines' window of two; Chromium keeps a queue of three. It now checks
+  what matters on every engine: without acks the stream stops after a few frames, and acks start it again.
+- A named profile reopened right after its last tab closed can take a moment to see its cookies (WebView2 shuts the
+  profile down and writes cookies out asynchronously; seen once in six runs); the sweep waits up to 5 s for them.
+
+The Linux job runs on the self-hosted runner `mayar3` (Ubuntu 22.04, label `anoa-linux`).
+

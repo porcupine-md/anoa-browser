@@ -469,7 +469,9 @@ step('tab new --profile keeps its storage', null, null, async (_, S, name) => {
     probe(`(document.cookie = "pc=${name}; max-age=3600", localStorage.setItem("pk", "${name}"), 1)`, n);
     anoa('tab', 'close', n);
     ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
-    assert.match(probe('document.cookie', n), new RegExp(`pc=${name}`), 'the profile forgot its cookie');
+    // WebView2 shuts a profile down with its last tab and writes cookies out asynchronously; reopened at once, its
+    // cookie store can take a moment to come back. It must come back, though.
+    assert.ok(await until(() => new RegExp(`pc=${name}`).test(probe('document.cookie', n) ?? ''), 5000), 'the profile forgot its cookie');
     assert.equal(probe('localStorage.getItem("pk")', n), name, 'the profile forgot its localStorage');
     assert.doesNotMatch(probe('document.cookie') ?? '', /pc=/, 'the profile leaked into the default jar');
     assert.equal(probe('localStorage.getItem("pk")'), null, 'the profile leaked into the default storage');
