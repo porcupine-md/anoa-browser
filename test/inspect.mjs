@@ -114,8 +114,11 @@ try {
     await c.call('DOM.removeAttribute', { nodeId: box, name: 'data-x' });
     assert.equal(await c.evaluate("box.hasAttribute('data-x')"), false);
     const txt = await nodeOf('#txt');
-    await c.call('DOM.requestChildNodes', { nodeId: txt });
-    const textNode = (await c.next('DOM.setChildNodes', p => p.parentId === txt)).nodes[0].nodeId;
+    // Chromium sends an element's lone short text child along with the element, and then has nothing to add for
+    // requestChildNodes; the WebKit engines send it as setChildNodes. Either way, describe + push gets its nodeId.
+    const d = await c.call('DOM.describeNode', { nodeId: txt, depth: 1 });
+    const textNode = (await c.call('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [d.node.children[0].backendNodeId] })).nodeIds[0];
+    assert.ok(textNode > 0, 'no nodeId for the text node');
     await c.call('DOM.setNodeValue', { nodeId: textNode, value: 'changed' });
     assert.equal(await c.evaluate('txt.textContent'), 'changed');
     await c.call('DOM.setOuterHTML', { nodeId: txt, outerHTML: '<p id=txt2>replaced</p>' });
