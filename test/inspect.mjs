@@ -228,13 +228,12 @@ try {
   });
 
   await step('DOM.disable stops change events', async () => {
+    // (Chromium forgets every nodeId on DOM.disable, so nothing here asks for one.)
     await c.call('DOM.disable');
-    const box = await nodeOf('#box');
     const since = c.events.length;
     await c.evaluate("box.setAttribute('data-z', '1')");
     await sleep(500);
     assert.equal(c.events.slice(since).filter(e => e.method.startsWith('DOM.')).length, 0);
-    void box;
   });
 } finally {
   c.ws.close(); quiet.ws.close(); browser.kill('SIGKILL'); site.close(); other.close();
