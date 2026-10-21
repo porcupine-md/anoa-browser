@@ -25,6 +25,8 @@ const step = async (name, fn) => { const t = Date.now(); await fn(); console.log
 const pages = {
   '/halves': '<!doctype html><style>html,body{margin:0;height:100%}div{height:50vh}</style><div style="background:#f00"></div><div style="background:#00f"></div>',
   '/still': '<!doctype html><title>still</title><h1 id=h>Still page</h1><button id=b onclick="h.textContent=\'clicked\'" style="font-size:40px">Click</button><div style="height:3000px"></div>',
+  // Changes every frame through JavaScript, which every capture path sees (unlike a compositor animation).
+  '/tick': '<!doctype html><title>tick</title><p id=n style="font:60px system-ui"></p><script>let i=0;(function f(){n.textContent=++i;requestAnimationFrame(f)})()</script>',
   '/input': '<!doctype html><title>input</title><input id=email placeholder=email style="font-size:28px;width:400px;margin:40px">',
   '/spin': '<!doctype html><style>@keyframes s{to{transform:rotate(360deg)}}.x{width:200px;height:200px;margin:40px;background:linear-gradient(90deg,#f00,#00f);animation:s 1s linear infinite}</style><div class=x></div>',
 };
@@ -135,7 +137,7 @@ try {
   });
 
   await step('without acks the frames stop at two in flight (back-pressure), even while the page animates', async () => {
-    await a.goto('/spin');
+    await a.goto('/tick');
     a.frames.length = 0; a.drain();
     await a.call('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: 400 });
     await a.nextFrame();
