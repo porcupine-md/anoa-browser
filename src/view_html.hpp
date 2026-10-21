@@ -529,7 +529,8 @@ async function inspectorConnected() {
   if (insp.picking) setPick(true);
   if (!insp.open) return;
   reqs.clear(); $('netlog').textContent = '';
-  for (const d of ['DOM.enable', 'Overlay.enable', 'Runtime.enable', 'Network.enable']) await fire(d);
+  // CSS.enable after DOM.enable: Chromium (Windows) answers CSS.* only once both are on.
+  for (const d of ['DOM.enable', 'CSS.enable', 'Overlay.enable', 'Runtime.enable', 'Network.enable']) await fire(d);
   loadTree();
 }
 async function fullInspector() {
