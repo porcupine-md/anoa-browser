@@ -74,6 +74,8 @@ const typeKeys = async (v, text) => {
 };
 /** Where a point of A's page is on B's screen: through the canvas rect and the frame's metadata. */
 async function onCanvas(v, ax, ay) {
+  // After a (re)connection the geometry comes with the first frame; on a slow machine it can lag the "connected".
+  await until(() => v.evaluate('!!anoaView.meta'), 5000, 'a frame with its metadata');
   const g = await v.evaluate(`(() => { const r = document.getElementById('screen').getBoundingClientRect(), m = anoaView.meta;
     return { left: r.left, top: r.top, w: r.width, h: r.height, dw: m.deviceWidth, dh: m.deviceHeight }; })()`);
   return { x: g.left + (ax / g.dw) * g.w, y: g.top + (ay / g.dh) * g.h };
