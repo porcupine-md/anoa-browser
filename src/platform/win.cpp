@@ -68,7 +68,7 @@ struct WinTab {
     ComPtr<ICoreWebView2Deferral> dialogDeferral;
 };
 
-struct Meta { std::string tabId, name; };
+struct Meta { std::string tabId, name; bool loading = false; };   // loading: a navigation is in flight (wait --load)
 
 HWND gMsgWnd;
 ComPtr<ICoreWebView2Environment> gEnv;
@@ -117,6 +117,7 @@ void annotate(json& ti) {
     auto& m = metaFor(id);
     ti["anoaTabId"] = m.tabId;
     ti["anoaActive"] = gActive == id;
+    ti["anoaLoading"] = m.loading;
     if (!m.name.empty()) ti["anoaTabName"] = m.name;
 }
 
@@ -345,6 +346,20 @@ void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, 
         CoTaskMemFree(title);
         return S_OK;
     }).Get(), &tok);
+    // A navigation is in flight from its start to its end, before the page itself can tell (`wait --load`).
+    auto setLoading = [t](bool on) {
+        if (t->targetId.empty()) return;
+        std::lock_guard<std::mutex> lk(gMu);
+        metaFor(t->targetId).loading = on;
+    };
+    t->wv->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([setLoading](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) -> HRESULT {
+        setLoading(true);
+        return S_OK;
+    }).Get(), &tok);
+    t->wv->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([setLoading](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+        setLoading(false);
+        return S_OK;
+    }).Get(), &tok);
     t->wv->add_WindowCloseRequested(Callback<ICoreWebView2WindowCloseRequestedEventHandler>([t](ICoreWebView2*, IUnknown*) -> HRESULT {
         DestroyWindow(t->hwnd);
         return S_OK;
@@ -435,6 +450,18 @@ void respond(Conn& c, int code, const std::string& body, const std::string& type
                        : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
     c.send("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
            "\r\n" + extra + "Connection: close\r\n\r\n" + body);
+}
+
+// ---- handoff (anoa): the agent asks a person, through every viewer of a tab, and waits for Done ----
+struct Handoff { int id = 0; std::string message; bool active = false, done = false; };
+std::mutex gHandoffMu;
+std::map<std::string, Handoff> gHandoff;   // targetId -> the request (gHandoffMu)
+// Every proxied client registers how to deliver an event about a target to itself (gHandoffMu).
+std::map<int, std::function<void(const std::string& target, const std::string& method, const json& params)>> gHandoffListeners;
+int gHandoffSeq = 0, gListenerSeq = 0;
+
+void handoffBroadcast(const std::string& target, const std::string& method, const json& params) {   // gHandoffMu held
+    for (auto& [_, deliver] : gHandoffListeners) deliver(target, method, params);
 }
 
 /// GET from WebView2's own endpoint.
@@ -565,6 +592,19 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
     std::string pageTarget = browserLevel ? "" : upstreamPath.substr(upstreamPath.rfind('/') + 1);
     std::set<std::string> pageEnabled;   // targets this client enabled the Page domain on
 
+    // Handoff events reach this client: on its page connection, or on each session it has on the target.
+    int listenerId;
+    {
+        std::lock_guard<std::mutex> lk(gHandoffMu);
+        listenerId = ++gListenerSeq;
+        gHandoffListeners[listenerId] = [&, c](const std::string& target, const std::string& method, const json& params) {
+            if (!browserLevel) { if (pageTarget == target) c->frame(json{{"method", method}, {"params", params}}.dump()); return; }
+            std::lock_guard<std::mutex> lk2(pmu);
+            for (auto& [sid, tid] : sessTarget)
+                if (tid == target) c->frame(json{{"method", method}, {"params", params}, {"sessionId", sid}}.dump());
+        };
+    }
+
     std::thread upstream([&] {
         std::string text;
         while (!up.closed()) {
@@ -693,6 +733,28 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
                 return reply({{"downloads", list}});
             }
             if (method == "Browser.close") { reply(json::object()); uiPost([] { PostQuitMessage(0); }); return; }
+            if (startsWith(method, "Anoa.handoff") || method == "Anoa.getHandoff") {
+                if (sessTargetId.empty()) return replyError("handoff needs a page target");
+                std::lock_guard<std::mutex> lk(gHandoffMu);
+                auto& h = gHandoff[sessTargetId];
+                if (method == "Anoa.handoff") {
+                    if (h.active) handoffBroadcast(sessTargetId, "Anoa.handoffEnded", {{"id", h.id}, {"reason", "replaced"}});
+                    h = {++gHandoffSeq, p.value("message", ""), true, false};
+                    handoffBroadcast(sessTargetId, "Anoa.handoffRequested", {{"id", h.id}, {"message", h.message}});
+                    return reply({{"id", h.id}});
+                }
+                if (method == "Anoa.getHandoff") return reply({{"active", h.active}, {"id", h.id}, {"message", h.message}});
+                if (method == "Anoa.handoffState")
+                    return reply({{"done", h.id == p.value("id", -1) && h.done}, {"active", h.id == p.value("id", -1) && h.active}});
+                if (method == "Anoa.handoffDone" || method == "Anoa.handoffCancel") {
+                    if (!h.active || h.id != p.value("id", -1)) return replyError("no such handoff in progress");
+                    h.active = false;
+                    h.done = method == "Anoa.handoffDone";
+                    handoffBroadcast(sessTargetId, "Anoa.handoffEnded", {{"id", h.id}, {"reason", h.done ? "done" : p.value("reason", "cancelled")}});
+                    return reply(json::object());
+                }
+                return replyError("unknown handoff method");
+            }
             if (method == "Target.getTargets" || method == "Target.getTargetInfo") {
                 std::lock_guard<std::mutex> lk(pmu);
                 pending[m["id"].dump()] = method;
@@ -703,6 +765,10 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
         int n = (int)::recv(c->fd, tmp, sizeof tmp, 0);
         if (n <= 0) break;
         buf.append(tmp, n);
+    }
+    {
+        std::lock_guard<std::mutex> lk(gHandoffMu);   // before the maps it reads go away
+        gHandoffListeners.erase(listenerId);
     }
     up.close();
     upstream.join();
