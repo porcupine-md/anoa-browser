@@ -182,7 +182,7 @@ try {
   });
 
   await step('inspect mode: a click picks the element and does not reach the page', async () => {
-    await c.call('Overlay.setInspectMode', { mode: 'searchForNode', highlightConfig: {} });
+    await c.call('Overlay.setInspectMode', { mode: 'searchForNode', highlightConfig: { showInfo: true } });
     const r = await c.evaluate("(() => { const b = btn.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()");
     const since = c.events.length;
     await c.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r[0], y: r[1] });
@@ -190,7 +190,7 @@ try {
     const picked = await c.next('Overlay.inspectNodeRequested', () => true, 3000, since);
     assert.equal(await idOfBackend(picked.backendNodeId), 'btn');
     assert.equal(await c.evaluate('document.title'), 'Inspect', 'the click reached the page');
-    await c.call('Overlay.setInspectMode', { mode: 'none' });
+    await c.call('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} });   // Chromium wants the config even to turn it off
     for (const type of ['mousePressed', 'mouseReleased']) await c.call('Input.dispatchMouseEvent', { type, x: r[0], y: r[1], button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
     assert.equal(await c.evaluate('document.title'), 'page click', 'clicks are back to normal');
     if (WEBKIT) assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), false);
