@@ -67,6 +67,12 @@ async function client() {
 const c = await client();
 const quiet = await client();   // enables nothing; must hear none of the domain events
 const nodeOf = async sel => (await c.call('DOM.querySelector', { nodeId: root.nodeId, selector: sel })).nodeId;
+// The element a backendNodeId names, by its id attribute. (backendNodeId and nodeId are the same number on the WebKit
+// engines but not in Chromium; CDP never promised they would be.)
+const idOfBackend = async backendNodeId => {
+  const a = (await c.call('DOM.describeNode', { backendNodeId })).node.attributes || [];
+  return a[a.indexOf('id') + 1];
+};
 let root;
 
 try {
@@ -97,7 +103,7 @@ try {
   await step('getNodeForLocation finds the element under a point', async () => {
     const r = await c.evaluate("(() => { const b = btn.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()");
     const hit = await c.call('DOM.getNodeForLocation', { x: Math.round(r[0]), y: Math.round(r[1]), ignorePointerEventsNone: true });
-    assert.equal(hit.backendNodeId, await nodeOf('#btn'));
+    assert.equal(await idOfBackend(hit.backendNodeId), 'btn');
     assert.equal(hit.frameId, target.id);
   });
 
@@ -179,7 +185,7 @@ try {
     await c.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r[0], y: r[1] });
     for (const type of ['mousePressed', 'mouseReleased']) await c.call('Input.dispatchMouseEvent', { type, x: r[0], y: r[1], button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
     const picked = await c.next('Overlay.inspectNodeRequested', () => true, 3000, since);
-    assert.equal(picked.backendNodeId, await nodeOf('#btn'));
+    assert.equal(await idOfBackend(picked.backendNodeId), 'btn');
     assert.equal(await c.evaluate('document.title'), 'Inspect', 'the click reached the page');
     await c.call('Overlay.setInspectMode', { mode: 'none' });
     for (const type of ['mousePressed', 'mouseReleased']) await c.call('Input.dispatchMouseEvent', { type, x: r[0], y: r[1], button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
