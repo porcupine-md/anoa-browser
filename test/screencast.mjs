@@ -136,15 +136,22 @@ try {
     await a.call('Page.stopScreencast');
   });
 
-  await step('without acks the frames stop at two in flight (back-pressure), even while the page animates', async () => {
+  // Without acks the stream stops after a few frames: two on the WebKit engines (their window), Chromium (Windows)
+  // keeps a short queue of its own. What matters is that it stops, and that acks start it again.
+  await step('without acks the frames stop after a few (back-pressure), even while the page animates', async () => {
     await a.goto('/tick');
     a.frames.length = 0; a.drain();
     await a.call('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: 400 });
     await a.nextFrame();
     await sleep(1000);
-    assert.equal(a.frames.length, 2, `${a.frames.length} frames arrived without an ack`);
-    await a.nextFrame();   // the second one, sent while the first was still unacked
-    await a.ack(a.frames[0]); await a.ack(a.frames[1]);
+    const stalled = a.frames.length;
+    await sleep(1000);
+    assert.equal(a.frames.length, stalled, `frames kept coming without acks (${stalled} -> ${a.frames.length})`);
+    assert.ok(stalled >= 1 && stalled <= 3, `${stalled} frames arrived without an ack`);
+    for (const f of [...a.frames]) await a.ack(f);
+    a.drain();
+    await a.nextFrame();   // acks release the stream again
+    await a.ack(a.frames.at(-1));
     await a.call('Page.stopScreencast');
   });
 
