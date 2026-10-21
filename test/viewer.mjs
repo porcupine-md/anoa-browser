@@ -202,12 +202,20 @@ try {
     assert.match(await v.evaluate("document.getElementById('rules').textContent"), /style=""\s*\{[^}]*font-size: 24px/);
   });
 
+  // The highlight is drawn in the page on the WebKit engines and by Chromium itself on Windows; either way it
+  // changes the picture, so a frame follows.
+  const webkitOverlay = process.platform !== 'win32';
   await step('hovering a row highlights the element on the page', async () => {
     const r = await v.evaluate("(() => { const b = document.querySelector('.row.sel').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()");
+    await sleep(300);
+    const before = await frames(v);
     await v.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r[0], y: r[1] });
-    await until(() => a.evaluate("!!document.querySelector('anoa-overlay')"), 3000, 'the highlight in A');
+    await until(async () => (await frames(v)) > before, 3000, 'a frame showing the highlight');
+    if (webkitOverlay) await until(() => a.evaluate("!!document.querySelector('anoa-overlay')"), 3000, 'the highlight in A');
+    const shown = await frames(v);
     await v.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });   // off the tree
-    await until(async () => !(await a.evaluate("!!document.querySelector('anoa-overlay')")), 3000, 'the highlight to go');
+    await until(async () => (await frames(v)) > shown, 3000, 'a frame without the highlight');
+    if (webkitOverlay) await until(async () => !(await a.evaluate("!!document.querySelector('anoa-overlay')")), 3000, 'the highlight to go');
   });
 
   await step('the tree follows changes in the page', async () => {

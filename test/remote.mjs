@@ -118,8 +118,9 @@ try {
     let err = '', out = '';
     p.stderr.on('data', d => (err += d)); p.stdout.on('data', d => (out += d));
     const end = Date.now() + 15000;
-    while (!/for this MCP client/.test(err) && Date.now() < end) await sleep(50);
-    assert.match(err, new RegExp(`headless, for this MCP client · 127\\.0\\.0\\.1:${port}`));
+    const banner = new RegExp(`· headless(, for this MCP client)? · 127\\.0\\.0\\.1:${port}`);   // Windows: a child browser's banner
+    while (!banner.test(err) && Date.now() < end) await sleep(50);
+    assert.match(err, banner);
     assert.equal(out, '', 'the banner leaked onto stdout');
     p.stdin.end();
   });

@@ -14,6 +14,9 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+// On Windows these domains are Chromium's own; what is anoa's (the in-page overlay element, anoaUnreadableSheets)
+// is checked on the WebKit engines only.
+const WEBKIT = process.platform !== 'win32';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };
@@ -69,7 +72,7 @@ let root;
 try {
   await c.call('Page.navigate', { url: URL_ });
   for (;;) { if ((await c.evaluate('document.readyState')) === 'complete') break; await sleep(20); }
-  await c.call('DOM.enable'); await c.call('Network.enable'); await c.call('Overlay.enable'); await c.call('Runtime.enable');
+  await c.call('DOM.enable'); await c.call('CSS.enable'); await c.call('Network.enable'); await c.call('Overlay.enable'); await c.call('Runtime.enable');
 
   await step('getDocument, querySelector(All), getAttributes, getOuterHTML', async () => {
     root = (await c.call('DOM.getDocument', { depth: 1 })).root;
@@ -153,14 +156,18 @@ try {
     assert.ok(selectors.includes('.big'), 'the rule inside @media is matched');
     assert.ok(!selectors.includes('.never'));
     assert.ok(m.matchedCSSRules.find(r => r.rule.selectorList.text === '#box').rule.style.cssProperties.some(p => p.name === 'color'));
-    assert.equal(m.anoaUnreadableSheets.length, 1, `unreadable: ${JSON.stringify(m.anoaUnreadableSheets)}`);
-    assert.match(m.anoaUnreadableSheets[0], /x\.css$/);
+    if (WEBKIT) {
+      assert.equal(m.anoaUnreadableSheets.length, 1, `unreadable: ${JSON.stringify(m.anoaUnreadableSheets)}`);
+      assert.match(m.anoaUnreadableSheets[0], /x\.css$/);
+    }
   });
 
   await step('Overlay.highlightNode draws over the page; hideHighlight removes it', async () => {
     await c.call('Overlay.highlightNode', { nodeId: await nodeOf('#box'), highlightConfig: { showInfo: true, contentColor: { r: 0, g: 0, b: 255, a: 0.5 } } });
-    assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), true);
-    assert.equal(await c.evaluate("getComputedStyle(document.querySelector('anoa-overlay')).pointerEvents"), 'none');
+    if (WEBKIT) {
+      assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), true);
+      assert.equal(await c.evaluate("getComputedStyle(document.querySelector('anoa-overlay')).pointerEvents"), 'none');
+    }
     await c.call('Overlay.hideHighlight');
     assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), false);
   });
@@ -177,7 +184,7 @@ try {
     await c.call('Overlay.setInspectMode', { mode: 'none' });
     for (const type of ['mousePressed', 'mouseReleased']) await c.call('Input.dispatchMouseEvent', { type, x: r[0], y: r[1], button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
     assert.equal(await c.evaluate('document.title'), 'page click', 'clicks are back to normal');
-    assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), false);
+    if (WEBKIT) assert.equal(await c.evaluate("!!document.querySelector('anoa-overlay')"), false);
   });
 
   await step('console and exceptions', async () => {
