@@ -49,7 +49,10 @@ async function cdp(wsUrl) {
   let id = 0; const waiting = new Map();
   ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } });
   const call = (method, params = {}) => new Promise((res, rej) => {
-    const my = ++id; waiting.set(my, m => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+    const my = ++id;
+    // A reply that never comes fails the step, naming the call, rather than hanging the run.
+    const t = setTimeout(() => { waiting.delete(my); rej(new Error(`${method} ${JSON.stringify(params).slice(0, 120)}: no reply in 15s (${wsUrl})`)); }, 15000);
+    waiting.set(my, m => { clearTimeout(t); m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result); });
     ws.send(JSON.stringify({ id: my, method, params }));
   });
   const evaluate = async expr => {

@@ -80,6 +80,9 @@ public:
         WebKitSettings* s = webkit_web_view_get_settings(view);
         webkit_settings_set_enable_developer_extras(s, TRUE);
         webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
+        // No back-forward cache (Playwright turns Chromium's off too): a page restored from it skips its load, and a JS
+        // call still waiting in the page it froze never answers, so a CDP call made across Back hung for good.
+        webkit_settings_set_enable_page_cache(s, FALSE);
 
         if (gBrowser.headless) {
             // No GPU under Xvfb anyway; without accelerated compositing, CSS animations are painted, so
