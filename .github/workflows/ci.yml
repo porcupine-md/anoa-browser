@@ -85,6 +85,7 @@ jobs:
           node viewer.mjs
           node inspect.mjs
           node remote.mjs
+          node parallel.mjs
           node smoke.mjs
           node playwright.mjs
           ANOA_HEADLESS=1 node smoke.mjs
@@ -109,6 +110,7 @@ jobs:
           node viewer.mjs
           node inspect.mjs
           node remote.mjs
+          node parallel.mjs
           ANOA_HEADLESS=1 node smoke.mjs
           ANOA_HEADLESS=1 node playwright.mjs
           xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'
