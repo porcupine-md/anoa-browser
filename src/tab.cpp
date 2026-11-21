@@ -372,7 +372,11 @@ void castSchedule(Tab* t, int ms) {
                 if (!t) return;
                 t->castBusy = false;
                 if (!ok) return castSchedule(t, 250);
-                size_t h = std::hash<std::string>{}(data);
+                // The key covers the metadata too: on macOS a wheel scroll lands in the snapshot before scrollY
+                // catches up, so the frame showing it can go out with the old offset — the next capture is the
+                // same image with the right offset, and must still be sent.
+                size_t h = std::hash<std::string>{}(data + meta["scrollOffsetX"].dump() + "," + meta["scrollOffsetY"].dump() + "," +
+                                                       meta["deviceWidth"].dump() + "," + meta["deviceHeight"].dump());
                 bool sent = false;
                 for (auto& [key, c] : t->casts) {
                     if (c.inFlight >= kCastWindow || c.lastHash == h) continue;
