@@ -9,6 +9,7 @@
 #include <set>
 
 #include "common.hpp"
+#include "net.hpp"
 
 struct Cookie {
     std::string name, value, domain, path = "/";
@@ -66,6 +67,25 @@ public:
     json extraHeaders = json::object();    // Network.setExtraHTTPHeaders, applied to navigations
     std::vector<std::function<void()>> whenAnnounced;   // run once the tab is handed to CDP clients
 
+    // ---- handoff: the agent asks a person to do something in this tab (log in, solve a challenge) ----
+    struct Handoff { int id = 0; std::string message; bool active = false, done = false; } handoff;
+
+    // ---- screencast (Page.startScreencast), one capture loop per tab ----
+    struct Cast {
+        std::string format = "jpeg";
+        int quality = 80, maxWidth = 0, maxHeight = 0;
+        int inFlight = 0;           // frames sent and not acked yet; up to two, so a capture overlaps the round trip
+        size_t lastHash = 0;        // what this client was sent last; an identical frame is not sent again
+    };
+    std::map<std::string, Cast> casts;   // by Browser::sessionKey
+    bool castBusy = false, castHeld = false;   // castHeld: this tab holds platform::busy
+    int castFrame = 0, castIdle = 0, castGen = 0;
+    void castStart(const std::string& sid, const Cast& c);
+    void castStop(const std::string& sid);
+    void castAck(const std::string& sid);
+    /// Something on the page changed (input, a mutation, a scroll, a load): capture soon.
+    void castWake();
+
     virtual ~Tab() = default;
 
     // ---- platform operations ----
@@ -88,8 +108,14 @@ public:
     virtual void mouse(const std::string& type, double x, double y, const std::string& button, int buttons, int clicks, int mods) = 0;
     virtual void key(const std::string& type, const std::string& key, const std::string& code, const std::string& text,
                      const std::string& unmodified, int mods, bool repeat) = 0;
+    /// A navigation is in flight (from its provisional start to its end) — known here before the page knows.
+    virtual bool loading() { return false; }
     /// A native wheel event at (x, y). False when the platform has none, and the caller scrolls instead.
     virtual bool wheel(double x, double y, double dx, double dy) { return false; }
+    /// One screencast frame of the viewport at `scale` (CSS px × scale). Default: the screenshot path.
+    virtual void castCapture(const std::string& fmt, int quality, double scale, std::function<void(bool, std::string)> cb) {
+        screenshot(ViewRect{}, scale, fmt, quality, std::move(cb));
+    }
     /// Callback once the page has processed previously sent input.
     virtual void flushInput(std::function<void()> cb) = 0;
     virtual void setViewport(double w, double h) = 0;
@@ -134,6 +160,8 @@ public:
     void onFinish();
     void onFail(const std::string& errorText, bool cancelled);
     void onMessage(const std::string& world, const std::string& body);
+    void onNet(const json& b);
+    std::map<std::string, std::string> netTypes;   // requestId -> Fetch | XHR, while in flight
     void onTitle();
     void onCrash();
     void onClosed();
@@ -151,6 +179,7 @@ struct Session {
     std::string tabId;   // "" = browser target
     bool runtime = false, waiting = false;
     bool pageEnabled = false;   // Page.enable: this client handles JavaScript dialogs
+    bool dom = false, network = false, overlay = false;   // DOM / Network / Overlay enabled: their events go here
 };
 
 struct Conn {
@@ -187,9 +216,15 @@ public:
     int port = -1;   // -1 = CDP disabled
     bool headless = false;
     std::string authToken;   // --auth-token; empty = no auth
+    bool tokenGenerated = false;          // made up because --bind went beyond loopback without one
+    std::string bindAddr = "127.0.0.1";   // --bind
+    bool quiet = false;                   // --quiet: no startup banner (the DevTools line stays)
 
     int nextCtx() { return ++ctxSeq; }
     Tab* tab(const std::string& id);
+    /// A session's identity across connections: every direct page connection's root session has id "".
+    static std::string sessionKey(Session* s);
+    Session* session(const std::string& key);
     Tab* tabForWindow(long windowId);
     BrowserContext* context(const json& id);
     Tab* keyTab();
@@ -204,6 +239,9 @@ public:
     bool wantsDialogs(Tab* t);
     Tab* activeTabPtr();
     void emit(Tab* t, const std::string& method, json params);
+    /// Event to the tab's sessions that enabled the domain (`flag`), e.g. &Session::dom.
+    void emitTo(Tab* t, bool Session::*flag, const std::string& method, const json& params);
+    bool anyEnabled(Tab* t, bool Session::*flag);
     void infoChanged(Tab* t);
     // Downloads: the platform reports, the browser records and tells CDP clients (Browser.download*).
     Download& downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle);
@@ -214,6 +252,95 @@ public:
 
 extern Browser gBrowser;
 
+// ---- the token a request carries ----
+inline std::string pctDecode(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '%' && i + 2 < s.size() && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            o += (char)std::stoi(s.substr(i + 1, 2), nullptr, 16);
+            i += 2;
+        } else o += s[i] == '+' ? ' ' : s[i];
+    }
+    return o;
+}
+inline std::string pctEncode(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c;
+        else { char b[4]; snprintf(b, sizeof b, "%%%02X", c); o += b; }
+    }
+    return o;
+}
+/// The viewer keeps the token in a cookie, so a reload does not ask again. One per port: cookies ignore the port,
+/// and two browsers on one host must not overwrite each other's.
+inline std::string tokenCookieName() { return "anoa_token_" + std::to_string(gBrowser.port); }
+/// HttpOnly: no page script reads it. SameSite=Strict: no other site sends it (and the Origin check stands).
+inline std::string tokenCookieHeader() {
+    return "Set-Cookie: " + tokenCookieName() + "=" + pctEncode(gBrowser.authToken) + "; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict\r\n";
+}
+/// The token a request carries: Authorization: Bearer, ?token= (percent-decoded), or the viewer's cookie.
+inline std::string requestToken(const std::map<std::string, std::string>& h, const std::string& query) {
+    auto a = h.find("authorization");
+    if (a != h.end() && startsWith(a->second, "Bearer ")) return a->second.substr(7);
+    for (size_t p = 0; p < query.size();) {
+        size_t q = query.find('&', p);
+        std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
+        if (startsWith(kv, "token=")) return pctDecode(kv.substr(6));
+        p = q == std::string::npos ? query.size() : q + 1;
+    }
+    auto c = h.find("cookie");
+    if (c != h.end()) {
+        std::string want = tokenCookieName() + "=";
+        for (size_t p = 0; p < c->second.size();) {
+            size_t q = c->second.find(';', p);
+            std::string kv = c->second.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            while (!kv.empty() && kv[0] == ' ') kv.erase(0, 1);
+            if (startsWith(kv, want)) return pctDecode(kv.substr(want.size()));
+            p = q == std::string::npos ? c->second.size() : q + 1;
+        }
+    }
+    return "";
+}
+
+inline bool isLoopback(const std::string& a) { return startsWith(a, "127.") || a == "localhost" || a == "::1"; }
+
+/// How to reach this browser, after the DevTools line (which Puppeteer/Playwright parse and so stays first and
+/// unchanged): the viewer, MCP and CLI addresses, with the token in each when there is one. On stderr.
+inline std::vector<std::string> bannerLines(const std::string& mode) {
+    std::vector<std::string> out;
+    if (gBrowser.port < 0) return out;
+    const std::string& t = gBrowser.authToken;
+    // The addresses have to work from where they are opened: beyond loopback, that is another machine, for which
+    // 127.0.0.1 is itself. Bound to every interface, this machine's main address; bound to one, that one.
+    std::string host = "127.0.0.1";
+    if (!isLoopback(gBrowser.bindAddr)) {
+        std::string ip = gBrowser.bindAddr == "0.0.0.0" ? netPrimaryIPv4() : gBrowser.bindAddr;
+        if (!ip.empty()) host = ip;
+    }
+    std::string base = "http://" + host + ":" + std::to_string(gBrowser.port), port = std::to_string(gBrowser.port);
+    out.push_back(std::string("anoa-engine ") + kAppVersion + " \xc2\xb7 " + mode + " \xc2\xb7 " + gBrowser.bindAddr + ":" + port);
+    out.push_back("  view   " + base + "/view" + (t.empty() ? "" : "?token=" + t));
+    out.push_back("  mcp    " + base + "/mcp" + (t.empty() ? "" : "        Authorization: Bearer " + t));
+    out.push_back("  cli    " + (t.empty() ? "" : "ANOA_TOKEN=" + t + " ") + "anoa-engine snapshot -i" +
+                  (host == "127.0.0.1" ? "" : " --host " + host) + " --port " + port);
+    if (!t.empty()) out.push_back("  token  " + t + (gBrowser.tokenGenerated ? "   (generated: listening beyond this machine needs one)" : ""));
+    if (gBrowser.bindAddr == "0.0.0.0") out.push_back("  remote listening on every address of this machine (127.0.0.1 too); the links use " + host);
+    return out;
+}
+inline void printBanner(const char* mode) {
+    if (gBrowser.quiet) return;
+    for (auto& l : bannerLines(mode)) fprintf(stderr, "%s\n", l.c_str());
+    fflush(stderr);
+}
+
+/// A request that carries an Origin comes from a web page. Allowed: no Origin (CLI, MCP hosts, Playwright),
+/// this server's own pages (the /view viewer, same origin as the Host it asked for), or --remote-allow-origins.
+inline bool originAllowed(const std::map<std::string, std::string>& headers, const std::string& host) {
+    auto o = headers.find("origin");
+    if (o == headers.end()) return true;
+    return gBrowser.allowOrigins.count("*") || gBrowser.allowOrigins.count(o->second) || o->second == "http://" + host || o->second == "https://" + host;
+}
+
 void dispatch(Session* s, const std::string& method, const json& p, Done r);
 
 // ---- implemented per platform ----
@@ -223,6 +350,11 @@ void run();
 void quit();
 /// Run on the UI thread (callable from any thread).
 void post(std::function<void()> fn);
+/// Run on the UI thread after `ms` milliseconds.
+void later(int ms, std::function<void()> fn);
+/// Counted: while above zero the process must not be throttled (macOS App Nap slows a hidden app's timers
+/// to a crawl, which turned a 50 fps screencast into 2 fps). No-op where there is nothing to hold off.
+void busy(bool on);
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background);
 void* createStore(bool persistent, const std::string& profileDir);
 void destroyStore(void* store);

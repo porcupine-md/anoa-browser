@@ -7,6 +7,7 @@
 #include <windows.h>
 #endif
 
+#include <condition_variable>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -96,13 +97,30 @@ json McpServer::dispatch(const json& req, bool* isNotification) {
     if (method == "prompts/get")
         return resultReply(id, {{"messages", json::array({{{"role", "user"}, {"content", {{"type", "text"}, {"text", skillText("core")}}}}})}});
     if (method == "tools/call") {
-        std::unique_lock<std::mutex> lk(busy_, std::try_to_lock);
-        if (!lk.owns_lock()) return errorReply(id, ServerError, "another tool call is in flight — this browser runs one at a time");
-        json r = callTool(req.value("params", json::object()));
+        const json params = req.value("params", json::object());
+        auto lock = lockFor(params);
+        std::lock_guard<std::mutex> lk(*lock);
+        json r = callTool(params);
         if (r.contains("__rpcError")) return errorReply(id, r["__rpcError"]["code"], r["__rpcError"]["message"]);
         return resultReply(id, r);
     }
     return errorReply(id, MethodNotFound, "unknown method: " + method);
+}
+
+/// The queue a call waits in: its tab's (by the `tab` argument), the active tab's when it names none, or the
+/// browser's for what changes the set of tabs. (A call naming a tab and one meaning "the active tab" can meet the
+/// same tab from two queues; each still runs in its own session.)
+std::shared_ptr<std::mutex> McpServer::lockFor(const json& params) {
+    std::string name = params.value("name", "");
+    json args = params.value("arguments", json::object());
+    std::string key = name == "browser_tab" || name == "browser_close" ? "@browser"
+                    : args.is_object() && args.contains("tab") && args["tab"].is_string() && !args["tab"].get<std::string>().empty()
+                          ? "tab:" + args["tab"].get<std::string>()
+                          : "@active";
+    std::lock_guard<std::mutex> lk(locksMu_);
+    auto& m = locks_[key];
+    if (!m) m = std::make_shared<std::mutex>();
+    return m;
 }
 
 json McpServer::callTool(const json& params) {
@@ -156,14 +174,29 @@ json McpServer::callTool(const json& params) {
 
 // ---------------- stdio ----------------
 
+/// One thread per request, so parallel tool calls from the host run in parallel; each reply is written whole, as
+/// soon as it is ready (JSON-RPC matches them by id). When stdin closes, the calls still running finish first.
 static void serveStdio(McpServer& server) {
+    std::mutex outMu, doneMu;
+    std::condition_variable doneCv;
+    int inflight = 0;
     std::string line;
     while (std::getline(std::cin, line)) {
         if (trim(line).empty()) continue;
-        std::string reply = server.handle(line);
-        if (!reply.empty()) { std::cout << reply << "\n"; std::cout.flush(); }
-        if (gBrowser.closeAfterReply) { platform::post([] { platform::quit(); }); return; }
+        { std::lock_guard<std::mutex> lk(doneMu); inflight++; }
+        std::thread([&, line] {
+            std::string reply = server.handle(line);
+            {
+                std::lock_guard<std::mutex> lk(outMu);
+                if (!reply.empty()) { std::cout << reply << "\n"; std::cout.flush(); }
+            }
+            if (gBrowser.closeAfterReply) platform::post([] { platform::quit(); });
+            { std::lock_guard<std::mutex> lk(doneMu); inflight--; }
+            doneCv.notify_all();
+        }).detach();
     }
+    std::unique_lock<std::mutex> lk(doneMu);
+    doneCv.wait(lk, [&] { return inflight == 0; });
 }
 
 int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
@@ -251,7 +284,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     int bound = startServer(port);
     gBrowser.port = bound >= 0 ? bound : port;
-    if (bound >= 0) fprintf(stderr, "anoa-engine mcp: browser on 127.0.0.1:%d\n", bound);
+    if (bound >= 0) printBanner(headed ? "windowed, for this MCP client" : "headless, for this MCP client");
     Tab* first = gBrowser.newTab("about:blank");
     auto serve = [] {
         std::thread([] {

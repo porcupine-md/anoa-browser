@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "browser.hpp"
+#include "view_html.hpp"
 #include "ws.hpp"
 
 std::string mcpHttp(const std::string& body, int* status);
@@ -47,11 +48,11 @@ struct Client {
     }
 };
 
-void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8") {
+void respond(Client& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8", const std::string& extra = "") {
     const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
                        : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
     c.writeAll("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " +
-               std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+               std::to_string(body.size()) + "\r\n" + extra + "Connection: close\r\n\r\n" + body);
     c.close();
 }
 
@@ -68,7 +69,13 @@ void http(std::shared_ptr<Client> c, const std::string& path, const std::string&
     if (path == "/json/version" || path == "/json/version/")
         return respond(*c, 200, json{{"Browser", std::string(kProduct) + "/" + kAppVersion}, {"Protocol-Version", "1.3"},
                                      {"User-Agent", "Mozilla/5.0 AppleWebKit/605.1.15 (KHTML, like Gecko)"}, {"V8-Version", ""},
-                                     {"WebKit-Version", ""}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id}}.dump());
+                                     {"WebKit-Version", ""}, {"webSocketDebuggerUrl", "ws://" + host + "/devtools/browser/" + gBrowser.id},
+#ifdef __APPLE__
+                                     {"anoaPlatform", "macos"}
+#else
+                                     {"anoaPlatform", "linux"}
+#endif
+                                    }.dump());
     if (path == "/json" || path == "/json/" || path == "/json/list" || path == "/json/list/") {
         json a = json::array();
         for (auto& t : gBrowser.tabs) a.push_back(t->listJSON(host));
@@ -133,7 +140,7 @@ void serve(int fd) {
     std::string host = h.count("host") ? h["host"] : "127.0.0.1";
 
     // DNS-rebinding guard, same rule as Chrome.
-    if (!isLocalHost(host)) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
+    if (!isLocalHost(host) && gBrowser.authToken.empty()) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); ::close(fd); return; }
 
     // /setup: how to connect, for someone holding only the address. Public, and carries no secret.
     if (path == "/setup") {
@@ -148,29 +155,29 @@ void serve(int fd) {
         return;
     }
 
-    // --auth-token: "Authorization: Bearer <token>" or "?token=<token>" on every request.
+    // --auth-token: "Authorization: Bearer <token>", "?token=<token>" or the viewer's cookie, on every request.
     if (!gBrowser.authToken.empty()) {
-        std::string given = h["authorization"];
-        if (startsWith(given, "Bearer ")) given = given.substr(7);
-        for (size_t p = 0; p < query.size();) {
-            size_t q = query.find('&', p);
-            std::string kv = query.substr(p, q == std::string::npos ? std::string::npos : q - p);
-            if (startsWith(kv, "token=")) given = kv.substr(6);
-            p = q == std::string::npos ? query.size() : q + 1;
-        }
-        if (given != gBrowser.authToken) {
+        if (requestToken(h, query) != gBrowser.authToken) {
             if (path == "/mcp") respond(*c, 401, R"({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: send the --auth-token as a Bearer token"}})");
+            else if (path == "/view" || path == "/view/") respond(*c, 401, kViewTokenHtml, "text/html; charset=utf-8");
             else respond(*c, 401, "Unauthorized", "text/plain");
             ::close(fd);
             return;
         }
     }
 
+    // The viewer: a page that is a CDP client of this server (src/view_html.hpp).
+    if (path == "/view" || path == "/view/") {
+        respond(*c, 200, viewHtml(), "text/html; charset=utf-8", gBrowser.authToken.empty() ? "" : tokenCookieHeader());
+        ::close(fd);
+        return;
+    }
+
     // MCP over Streamable HTTP: one JSON-RPC message per POST, answered with JSON (no SSE).
     if (path == "/mcp") {
         if (line0.compare(0, 5, "POST ") != 0) { respond(*c, 405, "POST a JSON-RPC message", "text/plain"); ::close(fd); return; }
         // A web page must not drive the browser: only trusted origins (or none, as from a CLI) get through.
-        if (h.count("origin") && !gBrowser.allowOrigins.count("*") && !gBrowser.allowOrigins.count(h["origin"])) {
+        if (!originAllowed(h, host)) {
             respond(*c, 403, json{{"jsonrpc", "2.0"}, {"id", nullptr}, {"error", {{"code", -32001}, {"message", "origin not allowed: " + h["origin"]}}}}.dump());
             ::close(fd);
             return;
@@ -195,7 +202,7 @@ void serve(int fd) {
         ::close(fd);
         return;
     }
-    if (h.count("origin") && !gBrowser.allowOrigins.count("*") && !gBrowser.allowOrigins.count(h["origin"])) {
+    if (!originAllowed(h, host)) {
         auto o = h["origin"];
         respond(*c, 403, "Rejected an incoming WebSocket connection from the " + o + " origin. Use the command line flag --remote-allow-origins=" + o +
                          " to allow connections from this origin or --remote-allow-origins=* to allow all origins.", "text/plain");
@@ -244,7 +251,8 @@ int startServer(int port) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // ponytail: IPv4 only (--bind 0.0.0.0 / an interface address); add IPv6 when someone needs it.
+    if (inet_pton(AF_INET, gBrowser.bindAddr == "localhost" ? "127.0.0.1" : gBrowser.bindAddr.c_str(), &a.sin_addr) != 1) { ::close(s); return -1; }
     if (bind(s, (sockaddr*)&a, sizeof a) != 0 || listen(s, 64) != 0) { ::close(s); return -1; }
     socklen_t len = sizeof a;
     getsockname(s, (sockaddr*)&a, &len);

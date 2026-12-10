@@ -34,6 +34,7 @@ inline void netShutdown(sock_t s) { shutdown(s, SHUT_RDWR); }
 inline void netInit() {}
 #endif
 
+#include <cstdint>
 #include <string>
 
 /// TCP connect to host:port (any address family). kBadSock on failure.
@@ -67,8 +68,29 @@ inline bool netSendAll(sock_t fd, const std::string& d) {
     return true;
 }
 
-/// Bind 127.0.0.1:port (0 = any free port) and listen. Returns the socket and sets `bound`.
-inline sock_t netListen(int port, int* bound) {
+/// This machine's main IPv4 address (the one its default route leaves from), or "" when there is none. A UDP
+/// "connect" only picks the route; nothing is sent.
+inline std::string netPrimaryIPv4() {
+    netInit();
+    sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == kBadSock) return "";
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(53);
+    inet_pton(AF_INET, "192.0.2.1", &a.sin_addr);   // TEST-NET-1: never answered, only routed
+    std::string ip;
+    if (::connect(s, (sockaddr*)&a, sizeof a) == 0) {
+        sockaddr_in me{};
+        socklen_t len = sizeof me;
+        char buf[INET_ADDRSTRLEN] = {0};
+        if (getsockname(s, (sockaddr*)&me, &len) == 0 && inet_ntop(AF_INET, &me.sin_addr, buf, sizeof buf)) ip = buf;
+    }
+    netClose(s);
+    return ip == "0.0.0.0" ? "" : ip;
+}
+
+/// Bind addr:port (0 = any free port; IPv4) and listen. Returns the socket and sets `bound`.
+inline sock_t netListen(int port, int* bound, const std::string& addr = "127.0.0.1") {
     netInit();
     sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
@@ -76,7 +98,7 @@ inline sock_t netListen(int port, int* bound) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (inet_pton(AF_INET, addr == "localhost" ? "127.0.0.1" : addr.c_str(), &a.sin_addr) != 1) { netClose(s); return kBadSock; }
     if (bind(s, (sockaddr*)&a, sizeof a) != 0 || listen(s, 64) != 0) { netClose(s); return kBadSock; }
     socklen_t len = sizeof a;
     getsockname(s, (sockaddr*)&a, &len);

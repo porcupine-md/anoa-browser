@@ -8,14 +8,17 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# `anoa-engine terminal` (POSIX only: termios, SIGWINCH).
+set(TERMINAL src/terminal/term.cpp src/terminal/input.cpp src/terminal/render.cpp src/terminal/viewer.cpp)
+
 set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp)
 
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
-  add_executable(anoa-engine ${CORE} src/platform/mac.mm)
+  add_executable(anoa-engine ${CORE} ${TERMINAL} src/platform/mac.mm)
   set_source_files_properties(src/platform/mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-  target_link_libraries(anoa-engine "-framework AppKit" "-framework WebKit")
+  target_link_libraries(anoa-engine "-framework AppKit" "-framework WebKit" z)
   target_link_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-Wl,-dead_strip -Wl,-x -Wl,-S>)
 
 elseif(UNIX)
@@ -27,8 +30,9 @@ elseif(UNIX)
   endif()
   pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
   find_package(Threads REQUIRED)
-  add_executable(anoa-engine ${CORE} src/platform/gtk.cpp)
-  target_link_libraries(anoa-engine PkgConfig::WEBKIT PkgConfig::GTK Threads::Threads)
+  find_package(ZLIB REQUIRED)
+  add_executable(anoa-engine ${CORE} ${TERMINAL} src/platform/gtk.cpp)
+  target_link_libraries(anoa-engine PkgConfig::WEBKIT PkgConfig::GTK Threads::Threads ZLIB::ZLIB)
   target_link_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-s -Wl,--gc-sections>)
   target_compile_options(anoa-engine PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
 
@@ -57,4 +61,16 @@ elseif(WIN32)
   target_link_libraries(anoa-engine ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32)
   target_compile_definitions(anoa-engine PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
   target_compile_options(anoa-engine PRIVATE /utf-8 /bigobj)
+endif()
+
+# Unit tests of the terminal viewer's pure parts (input parser, renderers, PNG decoder, cell map):
+#   cmake --build build --target terminal-unit && ./build/terminal-unit
+if(UNIX AND EXISTS ${CMAKE_SOURCE_DIR}/test/terminal_unit.cpp)
+  add_executable(terminal-unit EXCLUDE_FROM_ALL test/terminal_unit.cpp src/terminal/input.cpp src/terminal/render.cpp)
+  target_include_directories(terminal-unit PRIVATE src/terminal)
+  if(APPLE)
+    target_link_libraries(terminal-unit z)
+  else()
+    target_link_libraries(terminal-unit ZLIB::ZLIB)
+  endif()
 endif()

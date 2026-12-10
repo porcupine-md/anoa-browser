@@ -130,13 +130,78 @@ if (!globalThis.__wkcdp) (() => {
   };
   const nodeOf = P => P.objectId ? R.get(P.objectId)
     : (nodes.get(P.backendNodeId ?? P.nodeId)?.deref() ?? fail('No node with given id found'));
+  // Nodes whose children the client has been sent: CDP reports DOM changes only under those.
+  const sent = new WeakSet();
   const info = (n, depth) => {
     const id = R.bid(n);
     const r = { nodeId: id, backendNodeId: id, nodeType: n.nodeType, nodeName: n.nodeName, localName: n.localName || '', nodeValue: n.nodeValue || '', childNodeCount: n.childNodes.length };
     if (n.attributes) r.attributes = [...n.attributes].flatMap(a => [a.name, a.value]);
     if (n.nodeType === 9) { r.documentURL = n.URL; r.baseURL = n.baseURI; }
-    if (depth) r.children = [...n.childNodes].map(c => info(c, depth - 1));
+    if (depth) { sent.add(n); r.children = [...n.childNodes].map(c => info(c, depth - 1)); }
     return r;
+  };
+  R.info = info; R.sent = sent; R.idOf = n => nodeIds.get(n); R.nodeOf = nodeOf;
+  const element = P => { const n = nodeOf(P); if (n.nodeType !== 1) fail('Node is not an element'); return n; };
+
+  // ---- inspector: DOM reads and edits
+  R.children = P => {
+    const n = nodeOf(P), d = P.depth ?? 1;
+    sent.add(n);
+    return { parentId: R.bid(n), nodes: [...n.childNodes].map(c => info(c, d === -1 ? -1 : d - 1)) };
+  };
+  // The path from the document to each node, as the setChildNodes events the client is missing (CDP's
+  // pushNodesByBackendIdsToFrontend: how a picked element gets into an inspector's tree).
+  R.pushPath = P => {
+    const events = [], nodeIds = [];
+    for (const b of P.backendNodeIds || []) {
+      const n = nodes.get(b)?.deref();
+      if (!n) { nodeIds.push(0); continue; }
+      const chain = [];
+      for (let a = n.parentNode; a; a = a.parentNode) chain.unshift(a);
+      for (const a of chain) if (!sent.has(a)) { sent.add(a); events.push({ parentId: R.bid(a), nodes: [...a.childNodes].map(c => info(c, 0)) }); }
+      nodeIds.push(R.bid(n));
+    }
+    return { events, nodeIds };
+  };
+  R.nodeAt = P => {
+    const n = document.elementsFromPoint(P.x, P.y)[0] || document.documentElement;
+    const id = R.bid(n);
+    return { backendNodeId: id, nodeId: id, frameId: P.frameId };
+  };
+  R.outer = P => {
+    const n = nodeOf(P);
+    if (n.nodeType === 9) return { outerHTML: (n.doctype ? new XMLSerializer().serializeToString(n.doctype) : '') + n.documentElement.outerHTML };
+    return { outerHTML: n.nodeType === 1 ? n.outerHTML : (n.nodeValue ?? '') };
+  };
+  R.setOuter = P => { element(P).outerHTML = P.outerHTML; return {}; };
+  R.attrs = P => ({ attributes: [...(element(P).attributes)].flatMap(a => [a.name, a.value]) });
+  R.setAttr = P => { element(P).setAttribute(P.name, P.value); return {}; };
+  R.removeAttr = P => { element(P).removeAttribute(P.name); return {}; };
+  R.removeNode = P => { nodeOf(P).remove(); return {}; };
+  R.setValue = P => { nodeOf(P).nodeValue = P.value; return {}; };
+  R.qs = P => { const n = nodeOf(P).querySelector(P.selector); return { nodeId: n ? R.bid(n) : 0 }; };
+  R.qsa = P => ({ nodeIds: [...nodeOf(P).querySelectorAll(P.selector)].map(R.bid) });
+
+  // ---- inspector: CSS. Matched rules come from document.styleSheets; a sheet the page may not read
+  // (cross-origin) is named in anoaUnreadableSheets instead of being dropped without a word.
+  const props = st => ({ cssProperties: [...st].map(name => ({ name, value: st.getPropertyValue(name), important: st.getPropertyPriority(name) === 'important' })), shorthandEntries: [] });
+  R.computed = P => { const cs = getComputedStyle(element(P)); return { computedStyle: [...cs].map(name => ({ name, value: cs.getPropertyValue(name) })) }; };
+  R.inline = P => ({ inlineStyle: props(element(P).style) });
+  R.matched = P => {
+    const el = element(P), rules = [], unreadable = [];
+    const walk = (list, sheet) => {
+      for (const r of list) {
+        if (r instanceof CSSStyleRule) {
+          const selectors = r.selectorText.split(',').map(t => t.trim());
+          const matching = selectors.map((t, i) => { try { return el.matches(t) ? i : -1; } catch { return -1; } }).filter(i => i >= 0);
+          if (matching.length) rules.push({ rule: { selectorList: { selectors: selectors.map(text => ({ text })), text: r.selectorText }, origin: 'regular',
+                                                    style: props(r.style), styleSheetId: sheet.href || 'inline' }, matchingSelectors: matching });
+        } else if (r instanceof CSSMediaRule) { if (matchMedia(r.media.mediaText).matches) walk(r.cssRules, sheet); }
+        else if (r.cssRules) walk(r.cssRules, sheet);   // @supports, @layer, …
+      }
+    };
+    for (const sh of document.styleSheets) { try { walk(sh.cssRules, sh); } catch (e) { unreadable.push(sh.href || '(inline)'); } }
+    return { inlineStyle: props(el.style), matchedCSSRules: rules, anoaUnreadableSheets: unreadable };
   };
   R.describe = P => ({ node: info(nodeOf(P), P.depth ?? 0) });
   R.document = P => ({ root: info(document, P.depth ?? 1) });
@@ -212,6 +277,99 @@ inline const char* kPageHooksJS = R"JS(
   }, true);
   addEventListener('unhandledrejection', e => post({ t: 'exc', d: JSON.stringify(R.exc(e.reason, 'Uncaught (in promise)')) }));
   document.addEventListener('DOMContentLoaded', () => post({ t: 'dcl' }), { once: true });
+  // While a screencast runs: tell the engine the page changed (at most once a frame), so an idle page costs
+  // nothing and a change shows at once.
+  let dirtyQueued = false;
+  const dirty = () => { if (dirtyQueued) return; dirtyQueued = true; requestAnimationFrame(() => { dirtyQueued = false; post({ t: 'dirty' }); }); };
+  R.castWatch = on => {
+    if (on && !R.castObserver) {
+      R.castObserver = new MutationObserver(dirty);
+      R.castObserver.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      addEventListener('scroll', dirty, { capture: true, passive: true });
+    } else if (!on && R.castObserver) {
+      R.castObserver.disconnect(); R.castObserver = null;
+      removeEventListener('scroll', dirty, { capture: true });
+    }
+  };
+
+  // ---- inspector: DOM change events, while a session has DOM enabled. Only nodes the client knows are
+  // reported (CDP's rule): inserts/removes under a parent whose children it was sent, attribute and text changes
+  // on nodes it has an id for, a child count for a known parent it never expanded.
+  const isOverlay = n => n && n.localName === 'anoa-overlay';
+  R.domWatch = on => {
+    if (on && !R.domObserver) {
+      R.domObserver = new MutationObserver(records => {
+        const ev = [];
+        for (const m of records) {
+          const target = m.target, tid = R.idOf(target);
+          if (isOverlay(target)) continue;
+          if (m.type === 'childList') {
+            if (!tid) continue;
+            if (R.sent.has(target)) {
+              for (const n of m.removedNodes) { const id = R.idOf(n); if (id && !isOverlay(n)) ev.push(['DOM.childNodeRemoved', { parentNodeId: tid, nodeId: id }]); }
+              for (const n of m.addedNodes) {
+                if (isOverlay(n) || n.parentNode !== target) continue;
+                const prev = n.previousSibling ? R.bid(n.previousSibling) : 0;
+                ev.push(['DOM.childNodeInserted', { parentNodeId: tid, previousNodeId: prev, node: R.info(n, 0) }]);
+              }
+            } else ev.push(['DOM.childNodeCountUpdated', { nodeId: tid, childNodeCount: target.childNodes.length }]);
+          } else if (m.type === 'attributes' && tid) {
+            const v = target.getAttribute(m.attributeName);
+            ev.push(v === null ? ['DOM.attributeRemoved', { nodeId: tid, name: m.attributeName }]
+                               : ['DOM.attributeModified', { nodeId: tid, name: m.attributeName, value: v }]);
+          } else if (m.type === 'characterData' && tid) ev.push(['DOM.characterDataModified', { nodeId: tid, characterData: target.data }]);
+        }
+        if (ev.length) post({ t: 'dom', events: JSON.stringify(ev) });
+      });
+      R.domObserver.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    } else if (!on && R.domObserver) { R.domObserver.disconnect(); R.domObserver = null; }
+  };
+
+  // ---- inspector: highlight (Overlay.highlightNode / highlightRect) drawn in the page, so a screencast shows it.
+  // One host element with a closed shadow root, transparent to the mouse, above everything.
+  const rgba = (c, d) => c ? `rgba(${c.r | 0},${c.g | 0},${c.b | 0},${c.a ?? 1})` : d;
+  const overlayRoot = () => {
+    let host = document.querySelector('anoa-overlay');
+    if (!host) {
+      host = document.createElement('anoa-overlay');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;display:block';
+      R.overlayShadow = host.attachShadow({ mode: 'closed' });
+      document.documentElement.append(host);
+    }
+    return R.overlayShadow;
+  };
+  const box = (r, color, border) => `<div style="position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;background:${color};${border ? 'outline:1px dashed ' + border : ''}"></div>`;
+  const drawNode = (n, cfg = {}) => {
+    const el = n.nodeType === 1 ? n : n.parentElement;
+    if (!el) return;
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el), px = k => parseFloat(cs[k]) || 0;
+    const margin = { left: r.left - px('marginLeft'), top: r.top - px('marginTop'), width: r.width + px('marginLeft') + px('marginRight'), height: r.height + px('marginTop') + px('marginBottom') };
+    const content = { left: r.left + px('borderLeftWidth') + px('paddingLeft'), top: r.top + px('borderTopWidth') + px('paddingTop'),
+      width: r.width - px('borderLeftWidth') - px('borderRightWidth') - px('paddingLeft') - px('paddingRight'),
+      height: r.height - px('borderTopWidth') - px('borderBottomWidth') - px('paddingTop') - px('paddingBottom') };
+    const label = el.localName + (el.id ? '#' + el.id : '') + (el.classList.length ? '.' + [...el.classList].join('.') : '') + ` ${Math.round(r.width)}×${Math.round(r.height)}`;
+    const tip = `<div style="position:fixed;left:${Math.max(0, r.left)}px;top:${r.top > 24 ? r.top - 22 : r.bottom + 2}px;font:11px/18px system-ui,sans-serif;padding:0 6px;border-radius:3px;background:#222c;color:#fff;white-space:nowrap">${label.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</div>`;
+    overlayRoot().innerHTML = box(margin, rgba(cfg.marginColor, 'rgba(246,178,107,.55)')) + box(r, rgba(cfg.borderColor, 'rgba(255,229,153,.55)'))
+      + box(content, rgba(cfg.contentColor, 'rgba(111,168,220,.6)')) + (cfg.showInfo === false ? '' : tip);
+  };
+  R.highlight = P => { drawNode(R.nodeOf(P), P.highlightConfig || {}); return {}; };
+  R.highlightRect = P => { overlayRoot().innerHTML = box({ left: P.x, top: P.y, width: P.width, height: P.height }, rgba(P.color, 'rgba(111,168,220,.6)'), P.outlineColor && rgba(P.outlineColor)); return {}; };
+  R.unhighlight = () => { document.querySelector('anoa-overlay')?.remove(); R.overlayShadow = null; return {}; };
+
+  // ---- inspector: pick an element (Overlay.setInspectMode). Hover highlights, a click selects and is kept from
+  // the page; the engine turns the selection into Overlay.inspectNodeRequested.
+  const under = e => document.elementsFromPoint(e.clientX, e.clientY)[0];
+  const swallow = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  const onHover = e => { const el = under(e); if (el) drawNode(el, R.inspectCfg); };
+  const onPick = e => { swallow(e); const el = under(e); if (el) post({ t: 'inspect', backendNodeId: R.bid(el) }); };
+  R.inspectMode = P => {
+    const on = P.mode && P.mode !== 'none';
+    R.inspectCfg = P.highlightConfig || {};
+    for (const [type, fn] of [['mousemove', onHover], ['click', onPick], ['mousedown', swallow], ['mouseup', swallow], ['pointerdown', swallow], ['pointerup', swallow]])
+      on ? addEventListener(type, fn, true) : removeEventListener(type, fn, true);
+    if (!on) R.unhighlight();
+    return {};
+  };
   for (const m of ['pushState', 'replaceState']) {
     const orig = history[m];
     history[m] = function (...a) { const r = orig.apply(this, a); post({ t: 'samedoc', url: location.href, type: 'historyApi' }); return r; };

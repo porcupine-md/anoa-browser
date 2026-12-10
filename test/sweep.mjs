@@ -27,7 +27,7 @@ const INDEX_HTML = `<!doctype html><meta name=viewport content="width=device-wid
 <p id=out></p>
 <input id=f type=file multiple aria-label=Files onchange="filelist.textContent=[...this.files].map(f=>f.name+':'+f.size).join(',')">
 <p id=filelist></p>
-<a id=next href="/page2">Next page</a>
+<a id=next href="/page2">Next page</a> <a id=slowlink href="/slow">Slow page</a>
 <input id=keys aria-label=Keys onkeydown="window.__keys=(window.__keys||[]).concat(event.key)">
 <button id=show onclick="setTimeout(()=>{const d=document.createElement('div');d.id='late';d.textContent='late text';document.body.append(d)},300)">Show</button>
 <button id=hide onclick="setTimeout(()=>document.getElementById('gone').remove(),300)">Hide</button><div id=gone>gone soon</div>
@@ -51,6 +51,7 @@ const site = new Worker(`
     const path = req.url.split('?')[0];
     if (path === '/') { res.setHeader('content-type', 'text/html'); return res.end(INDEX_HTML); }
     if (path === '/page2') { res.setHeader('content-type', 'text/html'); return res.end('<!doctype html><title>Page2</title><p>second page</p>'); }
+    if (path === '/slow') { setTimeout(() => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Slow</title><p>slow page</p>'); }, 2500); return; }
     if (path === '/api') { res.setHeader('content-type', 'application/json'); return res.end('{"ok":"yes"}'); }
     if (path === '/headers') {
       res.setHeader('content-type', 'text/html');
@@ -287,6 +288,10 @@ step('wait --network-idle', ['wait', '--network-idle', '--timeout', '5000'], ['b
   { before: () => probe('(apiout.textContent="", fetchbtn.click(), 1)'), after: r => { ok(r); assert.equal(probe('apiout.textContent'), 'yes'); } });
 step('wait --url', ['wait', '--url', '/page2', '--timeout', '5000'], ['browser_wait', { url: '/page2', timeout: 5000 }],
   { before: () => { reset(); probe('(setTimeout(() => next.click(), 300), 1)'); }, after: r => { ok(r); assert.equal(probe('location.pathname'), '/page2'); } });
+// A navigation still provisional (here: a server that takes 2.5 s to answer) leaves the old document complete
+// at the old URL; wait --load used to give up watching after 1.5 s and return on the old page.
+step('wait --load through a slow navigation', ['wait', '--load'], ['browser_wait', { load: true }],
+  { before: () => { reset(); probe('(slowlink.click(), 1)'); }, after: r => { ok(r); assert.equal(probe('location.pathname'), '/slow'); assert.equal(probe('document.title'), 'Slow'); } });
 step('wait --load', ['wait', '--load'], ['browser_wait', { load: true }], r => { ok(r); assert.equal(probe('document.readyState'), 'complete'); });
 step('wait times out -> failure', ['wait', '--selector', '#never', '--timeout', '300'], ['browser_wait', { selector: '#never', timeout: 300 }], r => fails(r));
 
@@ -464,7 +469,9 @@ step('tab new --profile keeps its storage', null, null, async (_, S, name) => {
     probe(`(document.cookie = "pc=${name}; max-age=3600", localStorage.setItem("pk", "${name}"), 1)`, n);
     anoa('tab', 'close', n);
     ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
-    assert.match(probe('document.cookie', n), new RegExp(`pc=${name}`), 'the profile forgot its cookie');
+    // WebView2 shuts a profile down with its last tab and writes cookies out asynchronously; reopened at once, its
+    // cookie store can take a moment to come back. It must come back, though.
+    assert.ok(await until(() => new RegExp(`pc=${name}`).test(probe('document.cookie', n) ?? ''), 5000), 'the profile forgot its cookie');
     assert.equal(probe('localStorage.getItem("pk")', n), name, 'the profile forgot its localStorage');
     assert.doesNotMatch(probe('document.cookie') ?? '', /pc=/, 'the profile leaked into the default jar');
     assert.equal(probe('localStorage.getItem("pk")'), null, 'the profile leaked into the default storage');
@@ -482,6 +489,12 @@ step('exec', ['exec', '-'], ['browser_exec', { script: `open ${INDEX}\nfill #q b
 });
 step('exec stops at the failing line', ['exec', '-'], ['browser_exec', { script: `get title\nclick #missing\nfill #q never` }], r => {
   fails(r); assert.match(r.text, /2/); assert.notEqual(probe('q.value'), 'never');
+});
+step('view', ['view'], ['browser_view', {}], r => { ok(r); assert.equal(r.text, `http://127.0.0.1:${PORT}/view`); });
+step('view --json', ['view', '--json'], ['browser_view', { json: true }], r => { assert.equal(json(r).url, `http://127.0.0.1:${PORT}/view`); });
+// Nobody presses Done here: the timeout path (the Done path is in viewer.mjs and remote.mjs).
+step('handoff times out without a person', ['handoff', 'please press done', '--timeout', '400'], ['browser_handoff', { message: 'please press done', timeout: 400 }], r => {
+  fails(r); assert.match(r.text, /nobody pressed Done/);
 });
 step('skills list', ['skills', 'list'], ['browser_skills', { what: 'list' }], r => { ok(r); assert.match(r.text, /core/); assert.match(r.text, /commands/); });
 step('skills (no argument)', ['skills'], ['browser_skills', {}], r => { ok(r); assert.match(r.text, /core/); });
@@ -535,6 +548,7 @@ const codes = [
   ['unknown command -> 2', anoa('frobnicate').code, 2],
   ['missing argument -> 2', anoa('fill', '#q').code, 2],
   ['command failure -> 1', anoa('click', '#missing').code, 1],
+  ['handoff without a message -> 2', anoa('handoff').code, 2],
 ];
 for (const [n, got, want] of codes) {
   if (got === want) { passed++; console.log(`ok   ${n}`); } else { failed++; console.log(`FAIL ${n}: got ${got}`); }

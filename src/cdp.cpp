@@ -54,6 +54,7 @@ void Browser::added(Tab* t, bool popup) {
 
 void Browser::removed(Tab* t) {
     std::string tid = t->id;
+    if (t->castHeld) { t->castHeld = false; platform::busy(false); }   // closed while being cast
     std::vector<int> drop;
     for (auto& [cid, c] : conns) {
         if (c->root->tabId == tid) { drop.push_back(cid); continue; }
@@ -113,6 +114,16 @@ void Browser::connClosed(int id) {
     conns.erase(it);
 }
 
+std::string Browser::sessionKey(Session* s) { return std::to_string(s->conn->id) + ":" + s->id; }
+
+Session* Browser::session(const std::string& key) {
+    auto colon = key.find(':');
+    auto c = conns.find(atoi(key.substr(0, colon).c_str()));
+    if (colon == std::string::npos || c == conns.end()) return nullptr;
+    auto it = c->second->sessions.find(key.substr(colon + 1));
+    return it == c->second->sessions.end() ? nullptr : it->second.get();
+}
+
 bool Browser::isAttached(Tab* t) {
     for (auto& [_, c] : conns)
         for (auto& [_, s] : c->sessions)
@@ -126,6 +137,19 @@ void Browser::emit(Tab* t, const std::string& method, json params) {
     for (auto& [_, c] : conns)
         for (auto& [sid, s] : c->sessions)
             if (s->tabId == t->id && (!gated || s->runtime)) c->event(method, params, sid);
+}
+
+void Browser::emitTo(Tab* t, bool Session::*flag, const std::string& method, const json& params) {
+    for (auto& [_, c] : conns)
+        for (auto& [sid, s] : c->sessions)
+            if (s->tabId == t->id && (*s).*flag) c->event(method, params, sid);
+}
+
+bool Browser::anyEnabled(Tab* t, bool Session::*flag) {
+    for (auto& [_, c] : conns)
+        for (auto& [_, s] : c->sessions)
+            if (s->tabId == t->id && (*s).*flag) return true;
+    return false;
 }
 
 Download& Browser::downloadBegan(Tab* t, const std::string& url, const std::string& suggested, void* handle) {
@@ -546,6 +570,43 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
 
     // Page
     if (method == "Page.enable") { s->pageEnabled = true; return ok(); }
+
+    // Handoff (anoa): the agent asks a person, through every viewer of this tab, and waits for Done.
+    if (method == "Anoa.handoff") {
+        static int seq = 0;
+        auto& h = t->handoff;
+        if (h.active) gBrowser.emit(t, "Anoa.handoffEnded", {{"id", h.id}, {"reason", "replaced"}});
+        h = {++seq, p.value("message", ""), true, false};
+        gBrowser.emit(t, "Anoa.handoffRequested", {{"id", h.id}, {"message", h.message}});
+        return ok({{"id", h.id}});
+    }
+    if (method == "Anoa.getHandoff") {
+        auto& h = t->handoff;
+        return ok({{"active", h.active}, {"id", h.id}, {"message", h.message}});
+    }
+    if (method == "Anoa.handoffState") {
+        auto& h = t->handoff;
+        return ok({{"done", h.id == p.value("id", -1) && h.done}, {"active", h.id == p.value("id", -1) && h.active}});
+    }
+    if (method == "Anoa.handoffDone" || method == "Anoa.handoffCancel") {
+        auto& h = t->handoff;
+        if (!h.active || h.id != p.value("id", -1)) return fail("no such handoff in progress");
+        h.active = false;
+        h.done = method == "Anoa.handoffDone";
+        gBrowser.emit(t, "Anoa.handoffEnded", {{"id", h.id}, {"reason", h.done ? "done" : p.value("reason", "cancelled")}});
+        return ok();
+    }
+    if (method == "Page.startScreencast") {
+        Tab::Cast c;
+        c.format = p.value("format", "jpeg") == "png" ? "png" : "jpeg";
+        c.quality = std::clamp(p.value("quality", 80), 0, 100);
+        c.maxWidth = p.value("maxWidth", 0);
+        c.maxHeight = p.value("maxHeight", 0);
+        t->castStart(Browser::sessionKey(s), c);
+        return ok();
+    }
+    if (method == "Page.stopScreencast") { t->castStop(Browser::sessionKey(s)); return ok(); }
+    if (method == "Page.screencastFrameAck") { t->castAck(Browser::sessionKey(s)); return ok(); }
     if (method == "Page.disable") { s->pageEnabled = false; return ok(); }
     if (method == "Page.getFrameTree") return ok({{"frameTree", {{"frame", t->frameInfo()}, {"childFrames", json::array()}}}});
     if (method == "Page.getResourceTree")
@@ -701,14 +762,69 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
     }
     if (method == "DOM.getFrameOwner") return fail("Frame with the given id was not found.");
 
+    // DOM (inspector): reads, edits, and change events for sessions that enabled DOM
+    if (method == "DOM.enable") { s->dom = true; t->evalJS(0, "__wkcdp.domWatch(true)"); return ok(); }
+    if (method == "DOM.disable") {
+        s->dom = false;
+        if (!gBrowser.anyEnabled(t, &Session::dom)) t->evalJS(0, "__wkcdp.domWatch(false)");
+        return ok();
+    }
+    if (method == "DOM.requestChildNodes") {
+        // CDP answers with an empty result and delivers the children as DOM.setChildNodes, to this session.
+        std::string key = Browser::sessionKey(s);
+        return t->call(nodeWorld(), "__wkR.children(__wkP)", p, std::nullopt, [key, r](Result res) {
+            if (!res.ok) return r(res);
+            if (Session* s = gBrowser.session(key)) s->conn->event("DOM.setChildNodes", res.value, s->id);
+            r(Result::Ok());
+        });
+    }
+    if (method == "DOM.pushNodesByBackendIdsToFrontend") {
+        std::string key = Browser::sessionKey(s);
+        return t->call(0, "__wkR.pushPath(__wkP)", p, std::nullopt, [key, r](Result res) {
+            if (!res.ok) return r(res);
+            if (Session* s = gBrowser.session(key))
+                for (auto& e : res.value.value("events", json::array())) s->conn->event("DOM.setChildNodes", e, s->id);
+            r(Result::Ok({{"nodeIds", res.value.value("nodeIds", json::array())}}));
+        });
+    }
+    if (method == "DOM.getNodeForLocation") { json q = p; q["frameId"] = t->id; return js(0, "__wkR.nodeAt(__wkP)", q); }
+    if (method == "DOM.getOuterHTML") return js(nodeWorld(), "__wkR.outer(__wkP)", p);
+    if (method == "DOM.setOuterHTML") return js(nodeWorld(), "__wkR.setOuter(__wkP)", p);
+    if (method == "DOM.getAttributes") return js(nodeWorld(), "__wkR.attrs(__wkP)", p);
+    if (method == "DOM.setAttributeValue") return js(nodeWorld(), "__wkR.setAttr(__wkP)", p);
+    if (method == "DOM.removeAttribute") return js(nodeWorld(), "__wkR.removeAttr(__wkP)", p);
+    if (method == "DOM.removeNode") return js(nodeWorld(), "__wkR.removeNode(__wkP)", p);
+    if (method == "DOM.setNodeValue") return js(nodeWorld(), "__wkR.setValue(__wkP)", p);
+    if (method == "DOM.querySelector") return js(nodeWorld(), "__wkR.qs(__wkP)", p);
+    if (method == "DOM.querySelectorAll") return js(nodeWorld(), "__wkR.qsa(__wkP)", p);
+
+    // CSS (inspector)
+    if (method == "CSS.getComputedStyleForNode") return js(nodeWorld(), "__wkR.computed(__wkP)", p);
+    if (method == "CSS.getInlineStylesForNode") return js(nodeWorld(), "__wkR.inline(__wkP)", p);
+    if (method == "CSS.getMatchedStylesForNode") return js(nodeWorld(), "__wkR.matched(__wkP)", p);
+
+    // Overlay (inspector): drawn in the page, so a screencast shows it
+    if (method == "Overlay.enable") { s->overlay = true; return ok(); }
+    if (method == "Overlay.disable") { s->overlay = false; return ok(); }
+    if (method == "Overlay.highlightNode") return js(0, "__wkR.highlight(__wkP)", p);
+    if (method == "Overlay.highlightRect") return js(0, "__wkR.highlightRect(__wkP)", p);
+    if (method == "Overlay.hideHighlight") return js(0, "__wkR.unhighlight()", p);
+    if (method == "Overlay.setInspectMode") return js(0, "__wkR.inspectMode(__wkP)", p);
+
+    // Network: fetch/XHR events (from the page recorder) go to sessions that enabled Network
+    if (method == "Network.enable") { s->network = true; return ok(); }
+    if (method == "Network.disable") { s->network = false; return ok(); }
+
     // Input — like Chrome, reply once the page has handled the event.
     if (method == "Input.dispatchMouseEvent") {
         auto type = p.value("type", "");
         if (type == "mouseWheel") {
+            t->castWake();
             if (t->wheel(p.value("x", 0.0), p.value("y", 0.0), p.value("deltaX", 0.0), p.value("deltaY", 0.0))) return t->flushInput([r] { r(Result::Ok()); });
             return t->call(0, "(scrollBy(__wkP.deltaX || 0, __wkP.deltaY || 0), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
         }
         t->mouse(type, p.value("x", 0.0), p.value("y", 0.0), p.value("button", "none"), p.value("buttons", 0), p.value("clickCount", 1), p.value("modifiers", 0));
+        t->castWake();
         return t->flushInput([r] { r(Result::Ok()); });
     }
     if (method == "Input.dispatchKeyEvent") {
@@ -716,14 +832,18 @@ static void pageDispatch(Tab* t, Session* s, const std::string& method, const js
         if (type == "char")
             return t->call(0, "(document.execCommand('insertText', false, __wkP.text), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
         t->key(type, p.value("key", ""), p.value("code", ""), p.value("text", ""), p.value("unmodifiedText", ""), p.value("modifiers", 0), p.value("autoRepeat", false));
+        t->castWake();
         return t->flushInput([r] { r(Result::Ok()); });
     }
-    if (method == "Input.insertText")
+    if (method == "Input.insertText") {
+        t->castWake();
         return t->call(0, "(document.execCommand('insertText', false, __wkP.text), {})", p, std::nullopt, [r](Result) { r(Result::Ok()); });
+    }
 
     // Emulation
     if (method == "Emulation.setDeviceMetricsOverride") {
         t->setViewport(p.value("width", 0.0), p.value("height", 0.0));
+        t->castWake();
         t->dsf = p.value("deviceScaleFactor", 0.0);
         t->setEmulation("dpr", t->dsf > 0 ? json(t->dsf) : json(nullptr));
         return ok();

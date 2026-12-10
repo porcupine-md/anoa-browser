@@ -15,6 +15,9 @@
 #include "agent/cli.hpp"
 #include "mcp/mcp.hpp"
 #include "browser.hpp"
+#ifndef _WIN32
+#include "terminal/viewer.hpp"
+#endif
 
 #ifdef _WIN32
 int runWindowsBrowser(const std::string& startURL, const std::string& profile);
@@ -36,12 +39,25 @@ int main(int argc, char** argv) {
     // Agent commands (`anoa-engine open …`, `anoa-engine --tab t2 get text`) run and exit without
     // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
     {
-        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token"};
+        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind"};
         std::vector<std::string> rest;
         int verbAt = -1;
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             if (verbAt < 0 && valued.count(a) && i + 1 < argc) { rest.push_back(a); rest.push_back(argv[++i]); continue; }
+            // `anoa-engine terminal` (also `term`, `t`): watch and drive the browser in this terminal.
+            if (verbAt < 0 && (a == "terminal" || a == "term" || a == "t")) {
+                std::vector<std::string> targs = rest;
+                targs.insert(targs.end(), argv + i + 1, argv + argc);
+#ifdef _WIN32
+                (void)targs;
+                fprintf(stderr, "anoa-engine terminal: not supported on Windows yet\n");
+                return 1;
+#else
+                SIGPIPE_IGNORE();
+                return runTerminalCommand(targs, argc, argv);
+#endif
+            }
             if (verbAt < 0 && !startsWith(a, "-") && isAgentCommand(a)) { verbAt = i; continue; }
             if (verbAt < 0 && !startsWith(a, "-")) {
                 // A url starts a browser; any other bare word is a mistyped command, not a search.
@@ -74,6 +90,10 @@ int main(int argc, char** argv) {
         else if ((a == "--port" || a == "-p") && i + 1 < argc) gBrowser.port = atoi(argv[++i]);
         else if (a == "--headless" || (startsWith(a, "--headless=") && a != "--headless=false")) gBrowser.headless = true;
         else if (startsWith(a, "--auth-token=")) gBrowser.authToken = a.substr(13);
+        else if (a == "--auth-token" && i + 1 < argc) gBrowser.authToken = argv[++i];
+        else if (startsWith(a, "--bind=")) gBrowser.bindAddr = a.substr(7);
+        else if (a == "--bind" && i + 1 < argc) gBrowser.bindAddr = argv[++i];
+        else if (a == "--quiet") gBrowser.quiet = true;
         else if (a == "--self-test") selfTest = true;
         else if (startsWith(a, "--remote-allow-origins=")) {
             std::string v = a.substr(23);
@@ -93,6 +113,8 @@ int main(int argc, char** argv) {
         } else if (!startsWith(a, "-")) startURL = normalizeURL(a);
     }
     if (gBrowser.authToken == "auto") gBrowser.authToken = newId();
+    // Never an unguarded browser on the network: beyond loopback there is always a token, shown in the banner.
+    if (!isLoopback(gBrowser.bindAddr) && gBrowser.authToken.empty()) { gBrowser.authToken = newId(); gBrowser.tokenGenerated = true; }
 #ifdef _WIN32
     (void)selfTest;
     return runWindowsBrowser(startURL, profile);
@@ -103,7 +125,7 @@ int main(int argc, char** argv) {
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     if (gBrowser.port >= 0) {
         int p = startServer(gBrowser.port);
-        if (p < 0) { fprintf(stderr, "anoa-engine: cannot listen on port %d\n", gBrowser.port); return 1; }
+        if (p < 0) { fprintf(stderr, "anoa-engine: cannot listen on %s:%d\n", gBrowser.bindAddr.c_str(), gBrowser.port); return 1; }
         gBrowser.port = p;
     }
     Tab* first = gBrowser.newTab(startURL);
@@ -112,8 +134,8 @@ int main(int argc, char** argv) {
     auto announce = [selfTest] {
         if (gBrowser.port >= 0) {
             fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gBrowser.port, gBrowser.id.c_str());
-            if (!gBrowser.authToken.empty()) fprintf(stderr, "auth token: %s\n", gBrowser.authToken.c_str());
             fflush(stderr);
+            printBanner(gBrowser.headless ? "headless" : "windowed");
         }
         if (selfTest) runSelfTest();
     };

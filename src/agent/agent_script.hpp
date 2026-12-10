@@ -144,21 +144,29 @@ inline const char* kAgentScript = R"JS(
     // subresources than that would silently lose the tail, which is the one
     // failure an agent could not tell from a quiet page.
     try { performance.setResourceTimingBufferSize(1000); } catch (e) { /* not fatal */ }
+    // The same requests, live, to the engine (it turns them into Network.* events for whoever enabled Network).
+    // A no-op where there is no message handler (Windows: Chromium reports its own).
+    let netSeq = 0;
+    const net = (phase, d) => { try { webkit.messageHandlers.anoa.postMessage(JSON.stringify(Object.assign({ t: 'net', phase }, d))); } catch (e) { /* none */ } };
+    const absolute = u => { try { return new URL(u, location.href).href; } catch (e) { return String(u); } };
     const origFetch = window.fetch;
     if (origFetch) {
       window.fetch = function (input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
         const method = (init && init.method) || (input && input.method) || 'GET';
-        const started = Date.now();
+        const started = Date.now(), nid = ++netSeq;
         api.inflight++;
+        net('start', { id: nid, url: absolute(url), method: String(method).toUpperCase(), kind: 'fetch' });
         const settle = () => { api.inflight--; api.lastNet = Date.now(); };
         return origFetch.apply(this, arguments).then(res => {
           settle();
           push(api.requests, { url, method, kind: 'fetch', status: res.status, ms: Date.now() - started, t: started });
+          net('end', { id: nid, status: res.status, statusText: res.statusText, url: res.url || absolute(url), mime: res.headers.get('content-type') || '' });
           return res;
         }, err => {
           settle();
           push(api.requests, { url, method, kind: 'fetch', status: 0, error: String(err), ms: Date.now() - started, t: started });
+          net('fail', { id: nid, error: String(err) });
           throw err;
         });
       };
@@ -173,13 +181,16 @@ inline const char* kAgentScript = R"JS(
     XMLHttpRequest.prototype.send = function () {
       const req = this.__anoaReq;
       if (req) {
-        const started = Date.now();
+        const started = Date.now(), nid = ++netSeq;
         api.inflight++;
+        net('start', { id: nid, url: absolute(req.url), method: req.method.toUpperCase(), kind: 'xhr' });
         this.addEventListener('loadend', () => {
           api.inflight--;
           api.lastNet = Date.now();
           push(api.requests, { url: req.url, method: req.method, kind: 'xhr', status: this.status,
                                ms: Date.now() - started, t: started });
+          if (this.status) net('end', { id: nid, status: this.status, statusText: this.statusText, url: this.responseURL || absolute(req.url), mime: this.getResponseHeader('content-type') || '' });
+          else net('fail', { id: nid, error: 'net::ERR_FAILED' });
         });
       }
       return origSend.apply(this, arguments);

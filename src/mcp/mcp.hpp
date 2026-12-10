@@ -9,6 +9,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 
@@ -49,7 +50,11 @@ private:
     std::string host_;
     int port_;
     bool selfHosted_;
-    std::mutex busy_;   // one command at a time: commands share one browser
+    // Calls on one tab queue behind each other (a click, then the snapshot after it); calls on different tabs run side
+    // by side — an agent issuing parallel tool calls, one per tab, gets them in parallel.
+    std::mutex locksMu_;
+    std::map<std::string, std::shared_ptr<std::mutex>> locks_;
+    std::shared_ptr<std::mutex> lockFor(const json& params);
 };
 
 /// `anoa-engine mcp [--port N] [--host H] [--token T]`: MCP over stdio. Attaches to a running browser, or

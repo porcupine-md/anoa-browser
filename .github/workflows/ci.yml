@@ -33,6 +33,12 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release -j 4
 
+      - name: Unit (terminal viewer)
+        if: runner.os != 'Windows'
+        run: |
+          cmake --build build --target terminal-unit -j 4
+          ./build/terminal-unit
+
       - uses: actions/upload-artifact@v4
         with:
           name: anoa-engine-${{ runner.os }}-${{ runner.arch }}
@@ -77,6 +83,19 @@ jobs:
           node mcp_stdio.mjs
           node phase3.mjs
           node sweep.mjs
+          node screencast.mjs
+          ANOA_HEADLESS=0 node screencast.mjs
+          node viewer.mjs
+          node inspect.mjs
+          node remote.mjs
+          node parallel.mjs
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            node terminal.mjs
+          else
+            # No terminal viewer on Windows yet: the verb says so and exits 1.
+            set +e; "$ANOA_BIN" terminal > term.out 2>&1; code=$?; set -e
+            cat term.out; [ "$code" = 1 ] && grep -q "not supported on Windows" term.out
+          fi
           node smoke.mjs
           node playwright.mjs
           ANOA_HEADLESS=1 node smoke.mjs
@@ -97,6 +116,12 @@ jobs:
           node mcp_stdio.mjs
           node phase3.mjs
           node sweep.mjs
+          node screencast.mjs
+          node viewer.mjs
+          node inspect.mjs
+          node remote.mjs
+          node parallel.mjs
+          node terminal.mjs
           ANOA_HEADLESS=1 node smoke.mjs
           ANOA_HEADLESS=1 node playwright.mjs
-          xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs'
+          xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'

@@ -24,3 +24,4 @@ Worth knowing before that:
 - `anoa-engine tab new <url>` prints an id you pass back as `--tab <id>`; without it, commands act on the active
   tab. Refs live in the page, so snapshot the tab you are about to act on.
 - MCP clients can use `anoa-engine mcp` (stdio) instead; every command is a tool named `browser_<verb>`.
+- A person at a terminal can watch and drive the same tab with `anoa-engine terminal` (handoffs show there too).

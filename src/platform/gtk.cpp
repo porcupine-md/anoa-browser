@@ -80,8 +80,14 @@ public:
         WebKitSettings* s = webkit_web_view_get_settings(view);
         webkit_settings_set_enable_developer_extras(s, TRUE);
         webkit_settings_set_javascript_can_open_windows_automatically(s, TRUE);
+        // No back-forward cache (Playwright turns Chromium's off too): a page restored from it skips its load, and a JS
+        // call still waiting in the page it froze never answers, so a CDP call made across Back hung for good.
+        webkit_settings_set_enable_page_cache(s, FALSE);
 
         if (gBrowser.headless) {
+            // No GPU under Xvfb anyway; without accelerated compositing, CSS animations are painted, so
+            // snapshots (and the screencast) see them instead of a frozen first frame.
+            webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
             // Rendered into an off-screen buffer: nothing is mapped on the display.
             window = gtk_offscreen_window_new();
             gtk_widget_set_size_request(GTK_WIDGET(view), 1280, 800);
@@ -209,6 +215,22 @@ public:
     void show(bool background) {
         gtk_widget_show_all(window);
         if (!background && !gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
+        if (gBrowser.headless) activate();
+    }
+    /// An offscreen window never gets keyboard focus from anyone, and WebKit paints the text caret (and answers
+    /// document.hasFocus()) only in a focused view. So the view is told it has focus, the way GTK tells a real one.
+    /// (Told to the toplevel instead, the offscreen window draws an X BadWindow error and the process dies.)
+    void activate() {
+        if (!gBrowser.headless) return;
+        if (!gtk_widget_has_focus(GTK_WIDGET(view))) gtk_widget_grab_focus(GTK_WIDGET(view));
+        GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(view));
+        if (!gw) return;
+        GdkEvent* fe = gdk_event_new(GDK_FOCUS_CHANGE);
+        fe->focus_change.window = GDK_WINDOW(g_object_ref(gw));
+        fe->focus_change.send_event = TRUE;
+        fe->focus_change.in = TRUE;
+        gtk_widget_send_focus_change(GTK_WIDGET(view), fe);
+        gdk_event_free(fe);
     }
 
     void loadChanged(WebKitLoadEvent ev) {
@@ -338,7 +360,9 @@ public:
                 if (!surf) { std::string m = err ? err->message : "Unable to capture screenshot"; if (err) g_error_free(err); return s->cb(false, m); }
                 double srcScale = (double)cairo_image_surface_get_width(surf) / std::max(1, s->viewW);   // surface px per CSS px
                 int pw = std::max(1, (int)llround(s->r.w * s->dpr * s->scale)), ph = std::max(1, (int)llround(s->r.h * s->dpr * s->scale));
-                cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
+                // JPEG has no alpha: an RGB24 surface gives an RGB pixbuf. gdk-pixbuf ≥ 2.44 saves through glycin,
+                // whose JPEG encoder refuses RGBA outright (the frame came back empty on Ubuntu 26.04).
+                cairo_surface_t* out = cairo_image_surface_create(s->fmt == "jpeg" ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32, pw, ph);
                 cairo_t* cr = cairo_create(out);
                 double k = pw / (s->r.w * srcScale);
                 cairo_scale(cr, k, k);
@@ -397,6 +421,7 @@ public:
     void focus() override {
         if (!gBrowser.headless) gtk_window_present(GTK_WINDOW(window));
         gtk_widget_grab_focus(GTK_WIDGET(view));
+        activate();
     }
     static guint state(int m) {
         guint s = 0;
@@ -414,6 +439,7 @@ public:
         GdkEvent* ev;
         if (type == "mousePressed" || type == "mouseReleased") {
             bool press = type == "mousePressed";
+            if (press) activate();
             if (btn == 1) leftDown = press;
             ev = gdk_event_new(press ? (clicks == 2 ? GDK_2BUTTON_PRESS : clicks == 3 ? GDK_3BUTTON_PRESS : GDK_BUTTON_PRESS) : GDK_BUTTON_RELEASE);
             ev->button.window = GDK_WINDOW(g_object_ref(gw));
@@ -466,6 +492,7 @@ public:
         GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(view));
         if (!gw) return;
         if (!gtk_widget_has_focus(GTK_WIDGET(view))) gtk_widget_grab_focus(GTK_WIDGET(view));
+        activate();
         guint keyval = 0;
         if (auto s = special.find(key); s != special.end()) keyval = s->second;
         else {
@@ -500,9 +527,17 @@ public:
     void setViewport(double w, double h) override {
         if (w <= 0 || h <= 0) return;
         if (gBrowser.headless) gtk_widget_set_size_request(GTK_WIDGET(view), (int)w, (int)h);
-        else gtk_window_resize(GTK_WINDOW(window), (int)w, (int)h + gtk_widget_get_allocated_height(toolbar));
+        else {
+            // Whatever surrounds the view (toolbar, borders, box spacing) is the window size minus the view's.
+            int ww, wh;
+            gtk_window_get_size(GTK_WINDOW(window), &ww, &wh);
+            int extraW = std::max(0, ww - gtk_widget_get_allocated_width(GTK_WIDGET(view)));
+            int extraH = std::max(0, wh - gtk_widget_get_allocated_height(GTK_WIDGET(view)));
+            gtk_window_resize(GTK_WINDOW(window), (int)w + extraW, (int)h + extraH);
+        }
     }
     double backingScale() override { return gtk_widget_get_scale_factor(GTK_WIDGET(view)); }
+    bool loading() override { return webkit_web_view_is_loading(view); }
     void setUserAgent(const std::string& ua) override { webkit_settings_set_user_agent(webkit_web_view_get_settings(view), ua.empty() ? nullptr : ua.c_str()); }
     void setMedia(const std::string&) override {}        // ponytail: WebKitGTK has no media-type emulation API
     void setColorScheme(const std::string&) override {}  // ponytail: no per-view color-scheme API in WebKitGTK 4.1
@@ -634,6 +669,16 @@ void run() { gtk_main(); }
 void quit() {
     if (gXvfb > 0) kill(gXvfb, SIGTERM);
     gtk_main_quit();
+}
+
+void busy(bool) {}
+
+void later(int ms, std::function<void()> fn) {
+    g_timeout_add_full(G_PRIORITY_DEFAULT, (guint)std::max(0, ms), +[](gpointer d) -> gboolean {
+        std::unique_ptr<std::function<void()>> f((std::function<void()>*)d);
+        (*f)();
+        return G_SOURCE_REMOVE;
+    }, new std::function<void()>(std::move(fn)), nullptr);
 }
 
 void post(std::function<void()> fn) {

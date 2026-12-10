@@ -1,0 +1,10 @@
+{
+  "platform": "linux",
+  "cores": 32,
+  "date": "2026-10-18T20:37:34.820Z",
+  "fps_busy_1280x800_q70": 26.8,
+  "idle_frames_per_minute": 0,
+  "idle_cpu_percent_of_one_core": 1.85,
+  "click_to_frame_ms_median": 35.5,
+  "click_to_frame_ms_max": 43.6
+}

@@ -81,6 +81,10 @@ try {
     assert.equal(png.subarray(1, 4).toString(), 'PNG');
     const el = await (await page.$('#btn')).screenshot();
     assert.ok(el.length > 100);
+    // A JPEG request has to come back as JPEG (macOS used to hand back PNG: the async snapshot handler read a
+    // dangling format string).
+    const jpg = await page.screenshot({ type: 'jpeg', quality: 60 });
+    assert.equal(Buffer.from(jpg).subarray(0, 3).toString('hex'), 'ffd8ff', 'jpeg screenshot is not a JPEG');
   });
   await step('pdf', async () => {
     const pdf = await page.pdf();

@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-10T05:48:00.337Z",
+  "platform": "linux",
+  "release": "7.0.0-44-generic",
+  "cpu": "AMD EPYC 7302P 16-Core Processor",
+  "cores": 32,
+  "seconds": 6,
+  "note": "host mode in a python pty (cells 8x16 px); cpu = browser process tree (viewer + web processes), % of one core",
+  "results": [
+    {
+      "gfx": "halfblock",
+      "page": "/tick",
+      "cells": "200x60",
+      "frame": "200x118",
+      "format": "png",
+      "fps": 29.8,
+      "bytesPerFrame": 3439,
+      "kbPerSec": 100,
+      "cpuPercent": 96.5
+    },
+    {
+      "gfx": "halfblock",
+      "page": "/still",
+      "cells": "200x60",
+      "frame": "200x118",
+      "format": "png",
+      "fps": 0,
+      "bytesPerFrame": 0,
+      "kbPerSec": 0,
+      "cpuPercent": 1
+    },
+    {
+      "gfx": "iterm",
+      "page": "/tick",
+      "cells": "160x50",
+      "frame": "1280x784",
+      "format": "jpeg",
+      "fps": 22,
+      "bytesPerFrame": 49915,
+      "kbPerSec": 1070.3,
+      "cpuPercent": 111.4
+    },
+    {
+      "gfx": "iterm",
+      "page": "/still",
+      "cells": "160x50",
+      "frame": "1280x784",
+      "format": "jpeg",
+      "fps": 0,
+      "bytesPerFrame": 0,
+      "kbPerSec": 0,
+      "cpuPercent": 2.7
+    },
+    {
+      "gfx": "kitty",
+      "page": "/tick",
+      "cells": "160x50",
+      "frame": "1280x784",
+      "format": "png",
+      "fps": 25.3,
+      "bytesPerFrame": 14180,
+      "kbPerSec": 350.3,
+      "cpuPercent": 110
+    },
+    {
+      "gfx": "kitty",
+      "page": "/still",
+      "cells": "160x50",
+      "frame": "1280x784",
+      "format": "png",
+      "fps": 0,
+      "bytesPerFrame": 0,
+      "kbPerSec": 0,
+      "cpuPercent": 2
+    }
+  ]
+}

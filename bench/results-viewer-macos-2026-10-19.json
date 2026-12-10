@@ -1,0 +1,10 @@
+{
+  "platform": "darwin",
+  "cores": 10,
+  "date": "2026-10-18T20:36:38.338Z",
+  "fps_busy_1280x800_q70": 81.2,
+  "idle_frames_per_minute": 0,
+  "idle_cpu_percent_of_one_core": 1.05,
+  "click_to_frame_ms_median": 51,
+  "click_to_frame_ms_max": 68.7
+}
