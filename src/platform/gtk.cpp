@@ -360,7 +360,9 @@ public:
                 if (!surf) { std::string m = err ? err->message : "Unable to capture screenshot"; if (err) g_error_free(err); return s->cb(false, m); }
                 double srcScale = (double)cairo_image_surface_get_width(surf) / std::max(1, s->viewW);   // surface px per CSS px
                 int pw = std::max(1, (int)llround(s->r.w * s->dpr * s->scale)), ph = std::max(1, (int)llround(s->r.h * s->dpr * s->scale));
-                cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
+                // JPEG has no alpha: an RGB24 surface gives an RGB pixbuf. gdk-pixbuf ≥ 2.44 saves through glycin,
+                // whose JPEG encoder refuses RGBA outright (the frame came back empty on Ubuntu 26.04).
+                cairo_surface_t* out = cairo_image_surface_create(s->fmt == "jpeg" ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32, pw, ph);
                 cairo_t* cr = cairo_create(out);
                 double k = pw / (s->r.w * srcScale);
                 cairo_scale(cr, k, k);
