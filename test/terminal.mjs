@@ -49,6 +49,10 @@ const cli = (port, ...args) => new Promise(r => execFile(BIN, [...args, '--port'
   (e, out, err) => r({ code: e ? (e.code ?? 1) : 0, out: out.trim(), err: err.trim() })));
 const getText = async (port, sel) => (await cli(port, 'get', 'text', sel)).out;
 const evalJS = async (port, js) => (await cli(port, 'eval', js)).out;
+// The committed, loaded document, read from inside the page. `get url` is not enough
+// before history steps: WKWebView's URL changes when a navigation starts, before
+// the back-forward list has the new entry.
+const loaded = async (port, path) => (await evalJS(port, "document.readyState === 'complete' && location.href")) === URL_(path);
 const until = async (fn, what, ms = 10000) => {
   const end = Date.now() + ms;
   let last;
@@ -210,13 +214,16 @@ try {
     await host.waitFor(s => plain(s).includes(`${HOST_PORT}/second`), 5000, from);
     host.write('\r');
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/second'), 'url = /second');
+    await until(() => loaded(port, '/second'), '/second loaded');
   });
 
   await step('Alt-Left goes back, Alt-Right forward', async () => {
     host.write(`${ESC}[1;3D`);
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/long'), 'url back to /long');
+    await until(() => loaded(port, '/long'), '/long loaded');
     host.write(`${ESC}[1;3C`);
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/second'), 'url forward to /second');
+    await until(() => loaded(port, '/second'), '/second loaded again');
   });
 
   await step('Ctrl-R reloads', async () => {
