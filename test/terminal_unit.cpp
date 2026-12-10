@@ -308,6 +308,11 @@ static void testRender() {
         size_t a = s.find("m=1;") + 4, b = s.find("\033\\", a);
         CHECK(b - a == 4096);
         CHECK(kittyClear().find("a=d") != std::string::npos);
+        // double-buffering: the image id is the caller's; delete and clear free the data (d=I)
+        CHECK(kittyImage("abc", 10, 5, 2).find("a=T,f=100,i=2,p=1,") != std::string::npos);
+        CHECK(kittyDelete(2) == "\033_Ga=d,d=I,i=2,q=2\033\\");
+        CHECK(kittyClear() == kittyDelete(1) + kittyDelete(2));
+        CHECK(std::string(kSyncBegin) == "\033[?2026h" && std::string(kSyncEnd) == "\033[?2026l");
     }
     {   // status row
         std::string s = statusRow({"hosting :9222", "t1/2", "https://example.com"}, 80, 24);
