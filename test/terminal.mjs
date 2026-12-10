@@ -218,12 +218,18 @@ try {
   });
 
   await step('Alt-Left goes back, Alt-Right forward', async () => {
+    const m = host.mark();
+    try {
     host.write(`${ESC}[1;3D`);
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/long'), 'url back to /long');
     await until(() => loaded(port, '/long'), '/long loaded');
     host.write(`${ESC}[1;3C`);
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/second'), 'url forward to /second');
     await until(() => loaded(port, '/second'), '/second loaded again');
+    } catch (e) {
+      e.message += `; url: ${(await cli(port, 'get', 'url')).out}; viewer log: ${JSON.stringify(host.logLines().slice(m))}`;
+      throw e;
+    }
   });
 
   await step('Ctrl-R reloads', async () => {

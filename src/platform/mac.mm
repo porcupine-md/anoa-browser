@@ -59,6 +59,7 @@ public:
     NSTextField* urlField;
     AnoaDelegate* del;
     WKNavigation* initialNav = nil;
+    WKNavigation* startedNav = nil;   // the last navigation WebKit reported a provisional start for
     bool firstLoad = true, leftDown = false, observing = false;
     bool ownsController;   // popups share the opener's user content controller (and its scripts)
 
@@ -444,7 +445,9 @@ static void showTab(MacTab* t, bool background) {
 
 // ---- navigation ----
 - (void)webView:(WKWebView*)wv didStartProvisionalNavigation:(WKNavigation*)nav {
-    if (tab && nav != tab->initialNav) tab->onProvisionalStart();
+    if (!tab || nav == tab->initialNav) return;
+    tab->startedNav = nav;
+    tab->onProvisionalStart();
 }
 - (void)webView:(WKWebView*)wv decidePolicyForNavigationResponse:(WKNavigationResponse*)r decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
     if (tab && r.isForMainFrame && !tab->initialNav) {
@@ -470,7 +473,12 @@ static void showTab(MacTab* t, bool background) {
     [self adopt:download url:a.request.URL];
 }
 - (void)webView:(WKWebView*)wv didCommitNavigation:(WKNavigation*)nav {
-    if (tab && nav != tab->initialNav) tab->onCommit();
+    if (!tab || nav == tab->initialNav) return;
+    // A back/forward cache restore can commit without a provisional start; without one the
+    // pending Page.navigateToHistoryEntry never learns the load is its own and never answers.
+    if (nav != tab->startedNav) tab->onProvisionalStart();
+    tab->startedNav = nil;
+    tab->onCommit();
 }
 - (void)webView:(WKWebView*)wv didFinishNavigation:(WKNavigation*)nav {
     if (!tab) return;
