@@ -1,7 +1,7 @@
 # Plan: `anoa-engine terminal` — watch and drive the browser from a terminal
 
 - Date: 2026-12-10 11:58
-- Status: ready to start — owner's answers in §8 (2026-12-10); Phases 0–4 in scope, Windows (Phase 5) later
+- Status: Phases 0–4 done on macOS/Linux sources, tested on Linux (2026-12-10) as v0.3.0; macOS build and numbers still to run; Windows (Phase 5) later
 - Owner: Eka Tresna Irawan
 - Builds on: `2026-10-18-2309-remote-view-inspect.md` (screencast, input, handoff, token banner), v0.2.1
 - Prior art: anoa-browser `src/terminal/` (`anoa terminal`, Qt), ~2.9k lines
@@ -229,3 +229,51 @@ Same as the earlier plans: each piece is a CDP client, so it is testable without
 3. **Host mode lifetime**: quitting the terminal stops the browser and frees the port (like `mcp`).
 4. **Status bar**: shown from the start; `Ctrl-B` hides it.
 5. **Windows**: later. This release builds macOS and Linux; on Windows the verb prints a clear error.
+
+## 9. Phase 0 results (2026-12-10)
+
+Linux, EPYC 7302P, headless, `bench/terminal.mjs` → `bench/results-terminal-linux-2026-12-10.json`. Measured through
+a real pty in host mode on a page that changes every animation frame; CPU is the whole browser process tree, in %
+of one core.
+
+| renderer | cells | frame | fps | bytes/frame | KiB/s | CPU |
+|---|---|---|---|---|---|---|
+| halfblock | 200×60 | 200×118 png | 29.8 | 3,439 | 100 | 97% |
+| iterm | 160×50 | 1280×784 jpeg | 22.0 | 49,915 | 1,070 | 111% |
+| kitty | 160×50 | 1280×784 png | 25.3 | 14,180 | 350 | 110% |
+
+A still page costs nothing in every mode: no frames, 1–3% CPU (the screencast only sends a frame on change).
+The first half-block run drew every cell every frame: ~464 KB a frame (~11 MiB/s at 25 fps). It now writes only
+the cells that changed since the frame on screen (`halfblock(img, cols, rows, &prev)`), which is ~135× less on the
+wire and made it the fastest mode. Defaults stay: 30 fps cap, JPEG for iTerm2, PNG for kitty and half-blocks.
+macOS numbers are still to measure.
+
+## 10. Phases 1–4 results (2026-12-10)
+
+Built in parallel by three agents against the contracts in `src/terminal/*.hpp`, then integrated:
+
+- `src/terminal/term.cpp` (raw mode, alt screen, SGR mouse, signals, sizes, gfx detection), `input.cpp` (parser:
+  split sequences, SGR mouse, paste bursts, UTF-8 tails, shortcuts, address prompt), `render.cpp` (PNG decoder on
+  the system zlib, half-blocks with diff redraw, iTerm2, kitty, status row, prompt, overlay). Unit tests:
+  `test/terminal_unit.cpp`, 173 checks (`cmake --build build --target terminal-unit`).
+- `src/terminal/viewer.cpp`: the command (flags, modes: `--cdp`, attach, host), the viewer (frames and input on
+  separate connections; input on its own thread, wheel notches coalesced; newest frame only, older ones acked
+  unseen; fps cap; fit; status row; Ctrl-G overlay; tabs; handoff; reconnect in attach mode), `ANOA_TERM_LOG`
+  for tests. Host mode sends the browser's own stderr (WebKit, Mesa, Xvfb chatter) to /dev/null, or to
+  `ANOA_TERM_STDERR`, so it does not land on the picture.
+- `main.cpp`: the verbs `terminal`, `term`, `t`; Windows prints "not supported on Windows yet" and exits 1.
+  `printBanner` now builds on `bannerLines()` (same output), so host mode can show the links in the overlay and
+  print them again after the terminal is restored.
+- `help terminal`, the skills core text, README, SKILL.md.
+- e2e: `test/terminal.mjs` (26 steps, through a real pty from `test/pty.mjs` — Python's `pty` module, the same
+  on Linux and macOS; resizes send a real SIGWINCH). In CI on Linux and macOS, and in `test/linux.Dockerfile`.
+
+Changes from the plan, all small:
+
+- Halfblock frames are PNG, decoded with zlib, rather than JPEG through a platform decoder (`platform::decodeImage`
+  was dropped): no glycin sandbox per frame on new gdk-pixbuf, and client mode needs no toolkit at all.
+- A url given in attach mode navigates the attached tab; `--port 0` skips the probe and hosts on a random port.
+- Attaching to a browser that has just started waits up to 5 s for its first tab instead of failing.
+- Ctrl-N shows another tab in the terminal without making it the active tab for agents.
+- Found on the way, Linux: JPEG screenshots and screencast frames were empty with gdk-pixbuf ≥ 2.44 (Ubuntu
+  26.04), whose glycin JPEG encoder refuses RGBA; fixed by drawing JPEG frames on an RGB surface.

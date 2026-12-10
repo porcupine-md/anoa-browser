@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive NO_AT_BRIDGE=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
-      xvfb xauth dbus-x11 ca-certificates fonts-dejavu-core \
+      xvfb xauth dbus-x11 ca-certificates fonts-dejavu-core python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -16,9 +16,10 @@ RUN cd test && npm ci --ignore-scripts
 COPY CMakeLists.txt ./
 COPY third_party third_party
 COPY src src
-RUN cmake -S . -B build && cmake --build build -j"$(nproc)"
+COPY test/terminal_unit.cpp test/
+RUN cmake -S . -B build && cmake --build build -j"$(nproc)" --target anoa-engine terminal-unit
 COPY test/*.mjs test/
 COPY test/mcp test/mcp
 # Headless suites run with no DISPLAY at all (anoa-engine starts its own Xvfb); only the windowed
 # smoke/playwright run needs xvfb-run.
-CMD ["sh", "-c", "cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && node screencast.mjs && node viewer.mjs && node inspect.mjs && node remote.mjs && node parallel.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'"]
+CMD ["sh", "-c", "./build/terminal-unit && cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && node screencast.mjs && node viewer.mjs && node inspect.mjs && node remote.mjs && node parallel.mjs && node terminal.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'"]

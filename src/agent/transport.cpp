@@ -95,6 +95,11 @@ bool WebSocketTransport::connect(const std::string& host, int port, const std::s
     return ws_.connect(host, port, "/devtools/browser", token, why, kind);
 }
 
+bool WebSocketTransport::connectPath(const std::string& host, int port, const std::string& path, const std::string& token,
+                                     std::string* why, Error* kind) {
+    return ws_.connect(host, port, path, token, why, kind);
+}
+
 bool WebSocketTransport::readMessage(json& out, int timeoutMs) {
     auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     std::string text;

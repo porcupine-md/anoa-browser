@@ -132,6 +132,29 @@ const Group kGroups[] = {
   same token as everything else; the startup output has a ready link. For another
   machine, prefer an SSH tunnel:  ssh -L 9222:127.0.0.1:9222 <host>)"},
 
+    {"terminal", "TERMINAL  — watch and drive the browser in this terminal", R"(  anoa-engine terminal [url]           the live page in the terminal (aliases: term, t);
+                                       clicks, wheel, typing and keys go back to it
+      -p, --port <n> / --host <h>      the browser to show (default 127.0.0.1:9222); with
+                                       none listening there, this command becomes the
+                                       browser — headless, serving CDP, MCP and /view on
+                                       that port until the terminal quits
+      --token <secret>                 the browser's token (or $ANOA_TOKEN)
+      --auth-token <secret|auto>       the token to require when this command is the browser
+      --cdp <url>                      any CDP endpoint instead: http://host:port (first page)
+                                       or ws://…/devtools/page/<id>
+      --gfx auto|halfblock|iterm|kitty how to draw (auto: from the terminal; halfblock works
+                                       everywhere with truecolor; iterm: iTerm2, WezTerm;
+                                       kitty: kitty, Ghostty)
+      --fps <n>                        at most n frames a second (default 30)
+      --tab <id|name>                  start on this tab (default: the active one)
+      --fit / --no-fit                 shape the page to the terminal (default: on when this
+                                       command is the browser, off when attached)
+      --headed                         when this command is the browser, also show its window
+
+  Keys: Ctrl-L address · Ctrl-R reload · Alt-←/→ back/forward · Ctrl-N next tab ·
+  Ctrl-B status bar · Ctrl-G server links · Ctrl-D/Ctrl-X finish/cancel a handoff ·
+  Ctrl-Q or Ctrl-C quit. Everything else is typed into the page.)"},
+
     {"agents", "AGENTS", R"(  anoa-engine skills list              what skill documents this binary carries
   anoa-engine skills get core          the core workflow, for an agent to read
   anoa-engine skills get commands      every command, with its arguments
@@ -303,7 +326,9 @@ anoa-engine handoff "Log in, then press Done" --timeout 300000
 returns when it is pressed (exit 1 at the timeout). Snapshot again afterwards:
 the page has changed under you. The viewer is also the way to show someone what
 the browser is doing, or to let them point at the element you got wrong
-(Inspect ▸ Pick shows its selector and its @e ref).
+(Inspect ▸ Pick shows its selector and its @e ref). A person at a terminal can
+run `anoa-engine terminal` instead: the same tab, live in the terminal, and the
+handoff message appears there with Ctrl-D for Done.
 
 ## MCP
 
@@ -325,7 +350,8 @@ static void printAll(std::ostream& out) {
            "  anoa-engine click @e2                 act on it by ref\n\n";
     for (auto& g : kGroups) { printGroup(g, out); out << "\n"; }
     out << "  anoa-engine help <group>             one section on its own (browser, tabs, navigate, inspect,\n"
-           "                                       interact, capture, state, debug, view, agents)\n";
+           "                                       interact, capture, state, debug, view, terminal,\n"
+           "                                       agents)\n";
 }
 
 int runHelp(const std::vector<std::string>& args, std::ostream& out, std::ostream& err) {

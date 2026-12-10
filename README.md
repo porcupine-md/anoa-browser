@@ -56,6 +56,29 @@ machine, an SSH tunnel is the simple way (`ssh -L 9222:127.0.0.1:9222 host`, the
 engine speaks plain HTTP — put a TLS proxy in front for anything beyond a trusted network. `anoa-engine view` prints
 the viewer's address (`--open` opens it).
 
+## Watch and drive it in a terminal: `anoa-engine terminal`
+
+```sh
+anoa-engine terminal example.com      # aliases: term, t
+```
+
+The live tab, drawn in the terminal: real images in iTerm2 / WezTerm (`--gfx iterm`) and kitty / Ghostty
+(`--gfx kitty`), truecolor half blocks everywhere else (`--gfx halfblock`; picked automatically). Clicks, the
+wheel, typing and pastes go back to the page; **Ctrl-L** address, **Ctrl-R** reload, **Alt-←/→** back/forward,
+**Ctrl-N** next tab, **Ctrl-B** status bar, **Ctrl-G** the server's links and token, **Ctrl-Q** / **Ctrl-C** quit.
+
+- **Nothing listening on the port** (default 9222): the command *is* the browser — headless, serving CDP, MCP and
+  `/view` on that port while the terminal is open, so `anoa-engine snapshot -i` from another shell, an MCP client,
+  `/view` and Puppeteer all drive the page the terminal shows. Quitting stops it and frees the port. The page is
+  shaped to the terminal (`--no-fit` keeps 1280×800).
+- **A browser already listening**: it attaches, and the browser keeps running when the terminal quits
+  (`--host` / `--port` / `--token` reach one on another machine; an SSH tunnel works too).
+- **`--cdp <url>`**: any CDP endpoint — `http://host:port` (first page) or `ws://…/devtools/page/<id>`; Chrome too.
+- An agent's `handoff` shows in the status bar; **Ctrl-D** answers Done, **Ctrl-X** cancels.
+
+macOS and Linux (Windows: later). Image modes inside tmux need tmux ≥ 3.4 with `allow-passthrough`; otherwise use
+`--gfx halfblock`. `anoa-engine help terminal` lists every flag.
+
 MCP — the same commands as tools named `browser_*`:
 
 ```sh
@@ -119,6 +142,7 @@ src/agent/transport.*         how agent commands reach a browser: WebSocket (CLI
 src/agent/cli.cpp, help.cpp   agent commands, help and skills (ported from anoa-browser)
 src/agent/agent_script.hpp    in-page helper behind refs, recorders and waits (from anoa-browser)
 src/mcp/                      MCP tool table, JSON-RPC server, stdio and HTTP doors
+src/terminal/                 `anoa-engine terminal`: raw tty, input parser, renderers, the viewer (POSIX)
 src/platform/mac.mm           AppKit + WKWebView
 src/platform/gtk.cpp          GTK3 + WebKitGTK
 src/platform/win.cpp          Win32 + WebView2, and the CDP proxy in front of it
@@ -175,6 +199,7 @@ node sweep.mjs                                  # every command and tool: CLI, M
 node screencast.mjs && node viewer.mjs          # CDP screencast; the /view viewer driven from a second browser
 node inspect.mjs && node remote.mjs             # inspector data over CDP; banner, token, --bind, handoff
 node smoke.mjs && node playwright.mjs           # CDP with Puppeteer / Playwright
+node terminal.mjs                               # `anoa-engine terminal` driven through a pty (macOS/Linux)
 # ANOA_BIN=... overrides the binary; ANOA_HEADLESS=1 runs smoke/playwright headless
 
 # Linux under Xvfb (from the repo root)

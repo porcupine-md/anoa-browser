@@ -65,7 +65,7 @@ endif()
 
 # Unit tests of the terminal viewer's pure parts (input parser, renderers, PNG decoder, cell map):
 #   cmake --build build --target terminal-unit && ./build/terminal-unit
-if(UNIX)
+if(UNIX AND EXISTS ${CMAKE_SOURCE_DIR}/test/terminal_unit.cpp)
   add_executable(terminal-unit EXCLUDE_FROM_ALL test/terminal_unit.cpp src/terminal/input.cpp src/terminal/render.cpp)
   target_include_directories(terminal-unit PRIVATE src/terminal)
   if(APPLE)

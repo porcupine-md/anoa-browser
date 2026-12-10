@@ -15,6 +15,9 @@
 #include "agent/cli.hpp"
 #include "mcp/mcp.hpp"
 #include "browser.hpp"
+#ifndef _WIN32
+#include "terminal/viewer.hpp"
+#endif
 
 #ifdef _WIN32
 int runWindowsBrowser(const std::string& startURL, const std::string& profile);
@@ -42,6 +45,19 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             if (verbAt < 0 && valued.count(a) && i + 1 < argc) { rest.push_back(a); rest.push_back(argv[++i]); continue; }
+            // `anoa-engine terminal` (also `term`, `t`): watch and drive the browser in this terminal.
+            if (verbAt < 0 && (a == "terminal" || a == "term" || a == "t")) {
+                std::vector<std::string> targs = rest;
+                targs.insert(targs.end(), argv + i + 1, argv + argc);
+#ifdef _WIN32
+                (void)targs;
+                fprintf(stderr, "anoa-engine terminal: not supported on Windows yet\n");
+                return 1;
+#else
+                SIGPIPE_IGNORE();
+                return runTerminalCommand(targs, argc, argv);
+#endif
+            }
             if (verbAt < 0 && !startsWith(a, "-") && isAgentCommand(a)) { verbAt = i; continue; }
             if (verbAt < 0 && !startsWith(a, "-")) {
                 // A url starts a browser; any other bare word is a mistyped command, not a search.

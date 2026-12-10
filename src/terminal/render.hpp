@@ -29,8 +29,9 @@ bool mapCellToPage(const DisplayMap& m, int col, int row, int& x, int& y);
 /// Half-block rendering: each cell is the upper pixel as foreground and the lower as background of '▀', in
 /// 24-bit colour. Draws `img` from the top-left cell; the image is expected to be at most cols × 2·rows px
 /// (the screencast is asked for that size). Cells right of / below the image are cleared to the default
-/// background up to cols × rows.
-std::string halfblock(const Rgb& img, int cols, int rows);
+/// background up to cols × rows. With `prev` (the frame last drawn, same size, nothing drawn over it since),
+/// only the cells that differ from it are written.
+std::string halfblock(const Rgb& img, int cols, int rows, const Rgb* prev = nullptr);
 
 /// iTerm2 inline image (OSC 1337 File=…inline=1) of encoded bytes (PNG or JPEG), stretched over cols × rows
 /// cells with the aspect kept (preserveAspectRatio=1), drawn at the top-left cell.
