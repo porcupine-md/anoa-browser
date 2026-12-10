@@ -245,10 +245,10 @@ std::string itermImage(const std::string& bytes, int cols, int rows) {
            ";height=" + std::to_string(rows) + ";preserveAspectRatio=1:" + base64(bytes) + "\a";
 }
 
-std::string kittyImage(const std::string& png, int cols, int rows) {
-    // The same image id and placement id every frame: the terminal replaces the previous frame in place, so
-    // images never pile up and there is no delete-then-draw flicker. C=1 leaves the cursor where it was.
-    // The payload goes in chunks of at most 4096 base64 bytes; only the first carries the keys.
+std::string kittyImage(const std::string& png, int cols, int rows, int id) {
+    // Re-sending into the image on screen makes some terminals (Ghostty among them) drop it before the new one
+    // is shown, a blink every frame; the viewer double-buffers instead (see render.hpp). C=1 leaves the cursor
+    // where it was. The payload goes in chunks of at most 4096 base64 bytes; only the first carries the keys.
     const std::string b64 = base64(png);
     std::string out = "\033[H";
     size_t off = 0;
@@ -258,7 +258,7 @@ std::string kittyImage(const std::string& png, int cols, int rows) {
         bool last = off + len >= b64.size();
         out += "\033_G";
         if (first) {
-            out += "a=T,f=100,i=1,p=1,q=2,C=1,c=" + std::to_string(cols) + ",r=" + std::to_string(rows) + ",";
+            out += "a=T,f=100,i=" + std::to_string(id) + ",p=1,q=2,C=1,c=" + std::to_string(cols) + ",r=" + std::to_string(rows) + ",";
             first = false;
         }
         out += last ? "m=0;" : "m=1;";
@@ -269,7 +269,9 @@ std::string kittyImage(const std::string& png, int cols, int rows) {
     return out;
 }
 
-std::string kittyClear() { return "\033_Ga=d,d=I,i=1,q=2\033\\"; }
+std::string kittyDelete(int id) { return "\033_Ga=d,d=I,i=" + std::to_string(id) + ",q=2\033\\"; }
+
+std::string kittyClear() { return kittyDelete(1) + kittyDelete(2); }
 
 std::string statusRow(const std::vector<std::string>& fields, int cols, int row) {
     static const std::string sep = " \xC2\xB7 ";   // " · "

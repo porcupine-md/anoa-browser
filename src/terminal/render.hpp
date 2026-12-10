@@ -37,11 +37,19 @@ std::string halfblock(const Rgb& img, int cols, int rows, const Rgb* prev = null
 /// cells with the aspect kept (preserveAspectRatio=1), drawn at the top-left cell.
 std::string itermImage(const std::string& bytes, int cols, int rows);
 
-/// kitty graphics protocol: PNG (f=100) transmitted and displayed (a=T) in 4096-byte base64 chunks, placed at
-/// the top-left cell over cols × rows cells, replacing the previous image (fixed image id, q=2 for no replies).
-std::string kittyImage(const std::string& png, int cols, int rows);
-/// Deletes the kitty image (on exit / mode change).
+/// kitty graphics protocol: PNG (f=100) transmitted and displayed (a=T) in 4096-byte base64 chunks as image
+/// `id`, placed at the top-left cell over cols × rows cells (q=2 for no replies). The viewer alternates ids 1
+/// and 2 and deletes the other one after placing the new one, so the screen never shows a gap between frames.
+std::string kittyImage(const std::string& png, int cols, int rows, int id = 1);
+/// Deletes kitty image `id` and frees its data.
+std::string kittyDelete(int id);
+/// Deletes both of the viewer's kitty images (on exit / mode change).
 std::string kittyClear();
+
+/// Synchronized output (DEC mode 2026): the terminal shows everything between the two at once, so a frame is
+/// never seen half drawn. Terminals without it ignore both.
+inline constexpr const char* kSyncBegin = "\033[?2026h";
+inline constexpr const char* kSyncEnd = "\033[?2026l";
 
 /// The status row (1-based terminal row `row`), padded/truncated to `cols` display columns, reverse video.
 /// Fields are joined with " · " and dropped from the right when they do not fit; the first field is never

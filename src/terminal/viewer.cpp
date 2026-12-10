@@ -333,6 +333,23 @@ private:
     json lastFrame_;         // the frame on screen, to redraw over an overlay or a prompt
     Rgb shown_;              // halfblock: the pixels on screen, so the next frame writes only changed cells
     bool shownValid_ = false;  // nothing has been drawn over shown_ since
+    int kittyId_ = 2;          // kitty: the image id on screen (1 or 2); the next frame goes to the other
+    std::string* batch_ = nullptr;   // while set, output collects here and goes out as one synchronized write
+    /// Writes to the terminal, or into the open batch.
+    void put(const std::string& s) { if (batch_) *batch_ += s; else term::writeAll(s); }
+    /// Collects a whole screen update (frame, status row, overlay) and writes it at once between kSyncBegin
+    /// and kSyncEnd, so the terminal never shows a half-drawn frame or a cleared screen. Nests.
+    struct Batch {
+        Viewer& v;
+        std::string buf;
+        bool owner;
+        explicit Batch(Viewer& vw) : v(vw), owner(!vw.batch_) { if (owner) v.batch_ = &buf; }
+        ~Batch() {
+            if (!owner) return;
+            v.batch_ = nullptr;
+            if (!buf.empty()) term::writeAll(kSyncBegin + buf + kSyncEnd);
+        }
+    };
     Clock::time_point lastDraw_{};
 
     std::string url_, title_, tabLabel_, last_, error_;
@@ -436,7 +453,8 @@ void Viewer::layoutChanged(bool restartCast) {
     std::string out = "\x1b[0m\x1b[2J";
     shownValid_ = false;
     if (gfx_ == term::Gfx::Kitty) out = kittyClear() + out;
-    term::writeAll(out);
+    Batch b(*this);
+    put(out);
     if (restartCast) { applyFit(); startCast(); }
     if (!lastFrame_.is_null()) drawFrame(false);
     else drawStatus();
@@ -476,10 +494,16 @@ void Viewer::drawFrame(bool fresh) {
             dc = std::clamp((int)(aw * s / cellW_ + 0.5), 1, cols_);
             dr = std::clamp((int)(ah * s / cellH_ + 0.5), 1, pr);
         }
-        out += gfx_ == term::Gfx::Iterm ? itermImage(bytes, dc, dr) : kittyImage(bytes, dc, dr);
+        if (gfx_ == term::Gfx::Iterm) out += itermImage(bytes, dc, dr);
+        else {
+            int next = kittyId_ == 1 ? 2 : 1;
+            out += kittyImage(bytes, dc, dr, next) + kittyDelete(kittyId_);
+            kittyId_ = next;
+        }
         map_ = {dc, dr, vw, vh};
     }
-    term::writeAll(out);
+    Batch b(*this);
+    put(out);
     if (fresh) {
         lastFrame_ = pending_;
         pending_ = nullptr;
@@ -492,13 +516,13 @@ void Viewer::drawFrame(bool fresh) {
         if (!lines.empty()) lines.push_back("");
         lines.push_back("^L address  ^R reload  Alt-\xe2\x86\x90/\xe2\x86\x92 back/forward  ^N next tab");
         lines.push_back("^B status bar  ^D/^X finish/cancel a handoff  ^G close  ^Q quit");
-        term::writeAll(overlay(lines, cols_, pr));
+        put(overlay(lines, cols_, pr));
     }
     if (fresh) ack(lastFrame_);
 }
 
 void Viewer::drawStatus() {
-    if (parser_.promptOpen()) { term::writeAll(promptRow(parser_.promptText(), cols_, rows_)); return; }
+    if (parser_.promptOpen()) { put(promptRow(parser_.promptText(), cols_, rows_)); return; }
     if (!statusVisible_) return;
     std::vector<std::string> fields;
     if (handoff_.active) fields.push_back("HANDOFF: " + handoff_.message + " \xe2\x80\x94 ^D done ^X cancel");
@@ -510,7 +534,7 @@ void Viewer::drawStatus() {
     fields.push_back(url_.empty() ? title_ : url_);
     if (!last_.empty()) fields.push_back(last_);
     fields.push_back("^G info ^L url ^Q quit");
-    term::writeAll(statusRow(fields, cols_, rows_));
+    put(statusRow(fields, cols_, rows_));
 }
 
 bool Viewer::handleInput(const InputEvent& e) {
@@ -595,7 +619,7 @@ bool Viewer::handleInput(const InputEvent& e) {
     case K::ToggleInfo:
         info_ = !info_;
         if (!lastFrame_.is_null()) drawFrame(false);
-        else if (info_) term::writeAll(overlay(opt_.info, cols_, pageRows()));
+        else if (info_) put(overlay(opt_.info, cols_, pageRows()));
         break;
     case K::HandoffDone: case K::HandoffCancel: {
         if (!handoff_.active) break;
