@@ -62,6 +62,7 @@ before(async () => {
     proxied.push(req.url);
     const u = new URL(req.url);
     if (u.hostname === PROXIED_HOST) return fake.emit('request', req, res);
+    req.socket.on('error', () => {});
     const up = connect(Number(u.port || 80), u.hostname, () => {
       up.write(`${req.method} ${u.pathname}${u.search} HTTP/1.1\r\nHost: ${u.host}\r\nConnection: close\r\n\r\n`);
       up.pipe(res.socket);
@@ -70,12 +71,17 @@ before(async () => {
   });
   // A proxy client may tunnel plain http through CONNECT too: the fake host is then served on the tunnel itself.
   proxy.on('connect', (req, sock, head) => {
+    // WebView2 tunnels Edge's own background traffic through the proxy too, and Windows resets those
+    // tunnels when the browser exits: an unhandled ECONNRESET would fail the whole file after its tests.
+    let up;
+    sock.on('error', () => up?.destroy());
     proxied.push(`CONNECT ${req.url}`);
     const [host, port] = req.url.split(':');
     if (host === PROXIED_HOST) { sock.write('HTTP/1.1 200 Connection Established\r\n\r\n'); return fake.emit('connection', sock); }
-    const up = connect(Number(port), host, () => { sock.write('HTTP/1.1 200 Connection Established\r\n\r\n'); up.write(head); up.pipe(sock); sock.pipe(up); });
+    up = connect(Number(port), host, () => { sock.write('HTTP/1.1 200 Connection Established\r\n\r\n'); up.write(head); up.pipe(sock); sock.pipe(up); });
     up.on('error', () => sock.destroy());
   });
+  proxy.on('clientError', (e, sock) => sock.destroy());
   await new Promise(r => proxy.listen(0, '127.0.0.1', r));
   proxyPort = proxy.address().port;
 });
