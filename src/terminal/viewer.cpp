@@ -894,6 +894,8 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
         std::string a = args[i], v;
         bool hasEq = false;
         if (startsWith(a, "--") && a.find('=') != std::string::npos) { v = a.substr(a.find('=') + 1); a = a.substr(0, a.find('=')); hasEq = true; }
+        // anoa v1 named the viewed browser --term-host / --term-port / --term-token.
+        if (a == "--term-host" || a == "--term-port" || a == "--term-token") a = "--" + a.substr(7);
         static const std::set<std::string> valued = {"--port", "-p", "--remote-debugging-port", "--host", "--token", "--auth-token", "--cdp",
                                                      "--fps", "--gfx", "--tab", "--bind"};
         if (valued.count(a) && !hasEq) {
