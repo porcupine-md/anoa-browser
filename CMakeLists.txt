@@ -1,243 +1,99 @@
-cmake_minimum_required(VERSION 3.16)
-project(anoa VERSION 0.19.1 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.20)
+project(anoa LANGUAGES CXX)
 
-# CI injects the git tag here so the tag is the single source of truth for the
-# version — CMakeLists.txt never needs a manual bump for releases. The value
-# above is just the default for local builds.
-set(ANOA_VERSION_OVERRIDE "" CACHE STRING "Version override (CI passes the git tag)")
-if(ANOA_VERSION_OVERRIDE)
-    string(REGEX REPLACE "^v" "" PROJECT_VERSION "${ANOA_VERSION_OVERRIDE}")
-endif()
-
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
-set(CMAKE_AUTOUIC ON)
-
-# ── Static build ────────────────────────────────────────────────────────────
-option(STATIC_BUILD "Link Qt and runtime libraries statically" OFF)
-
-if(STATIC_BUILD)
-    set(BUILD_SHARED_LIBS OFF)
-    cmake_policy(SET CMP0091 NEW)
-    if(MSVC)
-        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    elseif(UNIX AND NOT APPLE)
-        # Static libgcc/libstdc++; glibc stays dynamic (musl toolchain needed for full static)
-        add_link_options(-static-libgcc -static-libstdc++)
-    endif()
-    # macOS: full static is unsupported by the OS; Qt .a libs are picked up automatically
-    # when CMAKE_PREFIX_PATH points to a static Qt installation.
-endif()
-# ────────────────────────────────────────────────────────────────────────────
-
-find_package(Qt6 6.4 REQUIRED COMPONENTS
-    WebEngineWidgets
-    WebEngineCore
-    Network
-    WebSockets
-    Widgets
-)
-
-set(SOURCES
-    src/main.cpp
-)
-
-# The window icon, compiled in rather than read from disk: the bundle is
-# relocatable and the launcher rewrites the paths it runs from, so an icon
-# found by path is an icon that is sometimes missing.
-qt_add_resources(SOURCES resources/icons/anoa.qrc)
-
-# The live-view page, same reasoning: served from memory, so it cannot go
-# missing when the binary is moved or run out of an AppImage.
-qt_add_resources(SOURCES resources/viewer/viewer.qrc)
-
-# Windows reads an executable's icon from a resource compiled into it. Listed
-# only there because .rc is meaningless to the other two toolchains.
-if(WIN32)
-    list(APPEND SOURCES resources/icons/anoa.rc)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_executable(anoa ${SOURCES})
+# `anoa terminal` (POSIX only: termios, SIGWINCH).
+set(TERMINAL src/terminal/term.cpp src/terminal/input.cpp src/terminal/render.cpp src/terminal/viewer.cpp)
+
+# `anoa cookies import` / `--import`: reads other browsers' cookie stores.
+set(IMPORT src/import/cookies_import.cpp src/import/chrome_crypt.cpp src/import/crypto.cpp)
+
+set(CORE src/main.cpp src/launch.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp ${IMPORT})
 
 if(APPLE)
-    # The .icns has to be INSIDE the bundle as well as named in Info.plist —
-    # naming it alone gives a bundle that asks for an icon it does not carry,
-    # which Finder renders as the generic application square.
-    target_sources(anoa PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/anoa.icns")
-    set_source_files_properties(
-        "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/anoa.icns"
-        PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-    set_target_properties(anoa PROPERTIES
-        MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_ICON_FILE "anoa.icns")
+  enable_language(OBJCXX)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
+  add_executable(anoa ${CORE} ${TERMINAL} src/platform/mac.mm)
+  set_source_files_properties(src/platform/mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  target_link_libraries(anoa "-framework AppKit" "-framework WebKit" "-framework Network" z)
+  target_link_options(anoa PRIVATE $<$<CONFIG:Release>:-Wl,-dead_strip -Wl,-x -Wl,-S>)
+
+elseif(UNIX)
+  # Linux / BSD: GTK3 + WebKitGTK (4.1 = libsoup3; 4.0 as fallback for older distros)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(WEBKIT IMPORTED_TARGET webkit2gtk-4.1)
+  if(NOT WEBKIT_FOUND)
+    pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkit2gtk-4.0)
+  endif()
+  pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+  find_package(Threads REQUIRED)
+  find_package(ZLIB REQUIRED)
+  add_executable(anoa ${CORE} ${TERMINAL} src/platform/gtk.cpp)
+  target_link_libraries(anoa PkgConfig::WEBKIT PkgConfig::GTK Threads::Threads ZLIB::ZLIB)
+  target_link_options(anoa PRIVATE $<$<CONFIG:Release>:-s -Wl,--gc-sections>)
+  target_compile_options(anoa PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
+
+elseif(WIN32)
+  # Windows: WebView2 is Chromium, so CDP is native; the engine serves its endpoint in front of WebView2's
+  # (tab registry, Target.createTarget, /mcp) and shares the agent CLI and MCP code. Console subsystem so the
+  # CLI prints; static CRT + static WebView2 loader = one .exe.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  set(WV2_VERSION 1.0.2903.40)
+  set(WV2_DIR ${CMAKE_BINARY_DIR}/webview2)
+  if(NOT EXISTS ${WV2_DIR}/build/native/include/WebView2.h)
+    file(DOWNLOAD https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WV2_VERSION} ${CMAKE_BINARY_DIR}/webview2.zip)
+    file(ARCHIVE_EXTRACT INPUT ${CMAKE_BINARY_DIR}/webview2.zip DESTINATION ${WV2_DIR})
+  endif()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(WV2_ARCH x64)
+  else()
+    set(WV2_ARCH x86)
+  endif()
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64")
+    set(WV2_ARCH arm64)
+  endif()
+  add_executable(anoa src/main.cpp src/launch.cpp src/cdp.cpp src/tab.cpp src/agent/transport.cpp src/agent/cli.cpp src/agent/help.cpp
+                 src/mcp/tools.cpp src/mcp/server.cpp src/platform/win.cpp ${IMPORT})
+  target_include_directories(anoa PRIVATE ${WV2_DIR}/build/native/include)
+  target_link_libraries(anoa ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32 crypt32 bcrypt)
+  target_compile_definitions(anoa PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  target_compile_options(anoa PRIVATE /utf-8 /bigobj)
 endif()
 
-target_sources(anoa PRIVATE
-    src/config/config.cpp
-    src/common/url_input.cpp
-    src/browser/anoa_browser.cpp
-    src/browser/browser_window.cpp
-    src/browser/browser_window.h
-    src/browser/tab_ids.cpp
-    src/browser/tab_ids.h
-    src/http/http_server.cpp
-    src/cdp/cdp_proxy.cpp
-    src/cdp/cdp_client.cpp
-    src/cdp/cdp_client.h
-    src/cdp/cdp_extensions.cpp
-    src/agent/agent_cli.cpp
-    src/agent/agent_help.cpp
-    src/agent/agent_skill.cpp
-    # MCP is HTTP and JSON, so unlike `terminal` there is nothing POSIX-only
-    # about it and Windows builds it too.
-    src/mcp/mcp_server.cpp
-    src/mcp/mcp_tools.cpp
-    src/pdf/pdf_handler.cpp
-)
+# SQLite, vendored (amalgamation 3.55.0, third_party/sqlite) so reading Firefox and Chrome cookie stores needs no system
+# library on any OS. The only C in the tree; made after the platform block so MSVC gives it the same static CRT.
+enable_language(C)
+add_library(anoa_sqlite STATIC third_party/sqlite/sqlite3.c)
+target_compile_definitions(anoa_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(anoa_sqlite PRIVATE Threads::Threads)
+endif()
+target_link_libraries(anoa anoa_sqlite)
 
-# Terminal mode (`anoa terminal`) is POSIX-only — termios, select() on
-# STDIN and SIGWINCH have no MSVC equivalent. On Windows the sources are left
-# out entirely and main.cpp reports the unsupported platform at runtime.
-if(NOT WIN32)
-    target_sources(anoa PRIVATE
-        src/terminal/terminal_app.cpp
-        src/terminal/terminal_ui.cpp
-        src/terminal/frame_bytes.cpp
-        src/terminal/render_http_client.cpp
-        src/terminal/cdp_frame_backend.cpp
-        src/terminal/inprocess_frame_backend.cpp
-        # frame_backend.h has no .cpp of its own, so AUTOMOC only sees it (and
-        # generates the FrameBackend metaobject) when it is listed here.
-        src/terminal/frame_backend.h
-        src/terminal/terminal_ui.h
-        src/terminal/render_http_client.h
-        src/terminal/cdp_frame_backend.h
-        src/terminal/inprocess_frame_backend.h
-    )
+# Unit tests of the terminal viewer's pure parts (input parser, renderers, PNG decoder, cell map):
+#   cmake --build build --target terminal-unit && ./build/terminal-unit
+if(UNIX AND EXISTS ${CMAKE_SOURCE_DIR}/test/terminal_unit.cpp)
+  add_executable(terminal-unit EXCLUDE_FROM_ALL test/terminal_unit.cpp src/terminal/input.cpp src/terminal/render.cpp)
+  target_include_directories(terminal-unit PRIVATE src/terminal)
+  if(APPLE)
+    target_link_libraries(terminal-unit z)
+  else()
+    target_link_libraries(terminal-unit ZLIB::ZLIB)
+  endif()
 endif()
 
-target_include_directories(anoa PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-
-target_compile_definitions(anoa PRIVATE
-    ANOA_VERSION="${PROJECT_VERSION}"
-)
-
-target_link_libraries(anoa PRIVATE
-    Qt6::WebEngineWidgets
-    Qt6::WebEngineCore
-    Qt6::Network
-    Qt6::WebSockets
-    Qt6::Widgets
-)
-
-# ── Static plugin imports ───────────────────────────────────────────────────
-# Required when Qt is built statically; dynamic builds ignore this block.
-if(STATIC_BUILD)
-    if(WIN32)
-        set(_qt_platform_plugins Qt6::QWindowsIntegrationPlugin)
-    elseif(APPLE)
-        set(_qt_platform_plugins Qt6::QCocoaIntegrationPlugin)
-    else()
-        set(_qt_platform_plugins Qt6::QXcbIntegrationPlugin)
-    endif()
-
-    qt_import_plugins(anoa
-        INCLUDE ${_qt_platform_plugins}
-        EXCLUDE_BY_TYPE imageformats
-        EXCLUDE_BY_TYPE sqldrivers
-        EXCLUDE_BY_TYPE printsupport
-    )
-
-    if(APPLE)
-        target_link_libraries(anoa PRIVATE
-            "-framework AppKit"
-            "-framework CoreFoundation"
-            "-framework CoreGraphics"
-            "-framework CoreServices"
-            "-framework CoreText"
-            "-framework IOKit"
-            "-framework Metal"
-            "-framework QuartzCore"
-            "-framework Security"
-            "-framework SystemConfiguration"
-        )
-    elseif(UNIX)
-        target_link_libraries(anoa PRIVATE
-            pthread dl m resolv
-        )
-    endif()
-endif()
-# ────────────────────────────────────────────────────────────────────────────
-
-# Compiler warnings
-if(MSVC)
-    target_compile_options(anoa PRIVATE /W4)
-    set_property(TARGET anoa PROPERTY VS_PLATFORM_TOOLSET "v143")
-else()
-    target_compile_options(anoa PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# RPATH for portable Linux distribution (binary finds ./lib at runtime).
-#
-# This is the right answer for the tarball and the AppImage, which carry their
-# own Qt in ./lib beside the binary — and exactly the wrong one for a package
-# manager. USE_LINK_RPATH FALSE replaces the link-time paths rather than adding
-# to them, so a build against Qt at an absolute path (Nix, or a distro's own
-# packaging) would install a binary whose RPATH names one directory that does
-# not contain Qt, and it would not start. Packagers turn it off.
-option(PORTABLE_RPATH "Set the installed RPATH to \$ORIGIN/lib, for a self-contained bundle" ON)
-if(UNIX AND NOT APPLE AND PORTABLE_RPATH)
-    set_target_properties(anoa PROPERTIES
-        INSTALL_RPATH "$ORIGIN/lib"
-        BUILD_RPATH "$ORIGIN/lib"
-        INSTALL_RPATH_USE_LINK_RPATH FALSE
-    )
-endif()
-
-# Release strip flags
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    if(MSVC)
-        target_link_options(anoa PRIVATE /OPT:REF /OPT:ICF)
-    elseif(UNIX AND NOT APPLE)
-        target_link_options(anoa PRIVATE -s)
-    endif()
-endif()
-
-# Install rule
-include(GNUInstallDirs)
-if(APPLE)
-    install(TARGETS anoa
-        BUNDLE DESTINATION .
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
-else()
-    install(TARGETS anoa
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
-endif()
-
-install(FILES resources/anoa.desktop
-    DESTINATION share/applications
-)
-install(FILES resources/anoa.svg
-    DESTINATION share/icons/hicolor/scalable/apps
-)
-# Packagers expect the licence text to ship with the package, and several
-# distributions check for it. share/licenses is what Arch and Fedora look at;
-# Debian's tooling puts its own copy under share/doc and ignores this one.
-install(FILES LICENSE
-    DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/licenses/anoa
-)
-
-# Tests
-option(BUILD_TESTS "Build unit and integration test targets" OFF)
-if(BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests/unit)
+# Unit tests of the cookie importer's decoders (Chrome v10 + hash prefix, Firefox, Safari binarycookies, the crypto):
+#   cmake --build build --target import-unit && ./build/import-unit
+if(EXISTS ${CMAKE_SOURCE_DIR}/test/import_unit.cpp)
+  add_executable(import-unit EXCLUDE_FROM_ALL test/import_unit.cpp ${IMPORT})
+  target_link_libraries(import-unit anoa_sqlite)
+  if(WIN32)
+    target_link_libraries(import-unit crypt32 bcrypt)
+  endif()
 endif()

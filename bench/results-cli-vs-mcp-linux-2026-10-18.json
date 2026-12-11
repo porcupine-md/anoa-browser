@@ -1,0 +1,263 @@
+{
+  "meta": {
+    "date": "2026-10-18T15:19:05.585Z",
+    "platform": "linux",
+    "arch": "x64",
+    "n": 30,
+    "version": "anoa-engine 0.1.2"
+  },
+  "results": {
+    "status": {
+      "cli": {
+        "median_ms": 37.54,
+        "p95_ms": 38.69
+      },
+      "exec": {
+        "median_ms": 1.88,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 2.26,
+        "p95_ms": 2.76
+      },
+      "http": {
+        "median_ms": 3.1,
+        "p95_ms": 4.26
+      }
+    },
+    "eval": {
+      "cli": {
+        "median_ms": 38.71,
+        "p95_ms": 40.53
+      },
+      "exec": {
+        "median_ms": 2.08,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 2.43,
+        "p95_ms": 3.36
+      },
+      "http": {
+        "median_ms": 2.86,
+        "p95_ms": 3.9
+      }
+    },
+    "get text": {
+      "cli": {
+        "median_ms": 39.69,
+        "p95_ms": 40.97
+      },
+      "exec": {
+        "median_ms": 2.1,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 2.68,
+        "p95_ms": 3.62
+      },
+      "http": {
+        "median_ms": 3.1,
+        "p95_ms": 4.42
+      }
+    },
+    "snapshot -i": {
+      "cli": {
+        "median_ms": 39.78,
+        "p95_ms": 43.86
+      },
+      "exec": {
+        "median_ms": 3.76,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 4.18,
+        "p95_ms": 5.09
+      },
+      "http": {
+        "median_ms": 4.75,
+        "p95_ms": 5.74
+      }
+    },
+    "snapshot": {
+      "cli": {
+        "median_ms": 39,
+        "p95_ms": 40.18
+      },
+      "exec": {
+        "median_ms": 3.61,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 3.99,
+        "p95_ms": 4.55
+      },
+      "http": {
+        "median_ms": 4.84,
+        "p95_ms": 5.25
+      }
+    },
+    "find role button": {
+      "cli": {
+        "median_ms": 37.51,
+        "p95_ms": 39.43
+      },
+      "exec": {
+        "median_ms": 2.82,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 3.06,
+        "p95_ms": 3.43
+      },
+      "http": {
+        "median_ms": 3.66,
+        "p95_ms": 3.97
+      }
+    },
+    "fill": {
+      "cli": {
+        "median_ms": 37.41,
+        "p95_ms": 38.39
+      },
+      "exec": {
+        "median_ms": 1.91,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 2.2,
+        "p95_ms": 2.45
+      },
+      "http": {
+        "median_ms": 2.81,
+        "p95_ms": 3.15
+      }
+    },
+    "click": {
+      "cli": {
+        "median_ms": 100.22,
+        "p95_ms": 113.63
+      },
+      "exec": {
+        "median_ms": 65.44,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 60.59,
+        "p95_ms": 63.68
+      },
+      "http": {
+        "median_ms": 64.69,
+        "p95_ms": 67.55
+      }
+    },
+    "press": {
+      "cli": {
+        "median_ms": 99.92,
+        "p95_ms": 101.93
+      },
+      "exec": {
+        "median_ms": 65.48,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 60.31,
+        "p95_ms": 68.8
+      },
+      "http": {
+        "median_ms": 64.45,
+        "p95_ms": 65
+      }
+    },
+    "scroll": {
+      "cli": {
+        "median_ms": 37.99,
+        "p95_ms": 39.43
+      },
+      "exec": {
+        "median_ms": 1.92,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 2.27,
+        "p95_ms": 3.73
+      },
+      "http": {
+        "median_ms": 2.96,
+        "p95_ms": 4.2
+      }
+    },
+    "cookies": {
+      "cli": {
+        "median_ms": 35.55,
+        "p95_ms": 36.83
+      },
+      "exec": {
+        "median_ms": 1.32,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 0.75,
+        "p95_ms": 1.05
+      },
+      "http": {
+        "median_ms": 1.47,
+        "p95_ms": 1.76
+      }
+    },
+    "open": {
+      "cli": {
+        "median_ms": 217.57,
+        "p95_ms": 253.11
+      },
+      "exec": {
+        "median_ms": 186.82,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 183.61,
+        "p95_ms": 217.77
+      },
+      "http": {
+        "median_ms": 186.28,
+        "p95_ms": 222.76
+      }
+    },
+    "screenshot": {
+      "cli": {
+        "median_ms": 82.49,
+        "p95_ms": 90.5
+      },
+      "exec": {
+        "median_ms": 44.32,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 45.21,
+        "p95_ms": 46.9
+      },
+      "http": {
+        "median_ms": 45.04,
+        "p95_ms": 47.69
+      }
+    },
+    "flow (5 steps)": {
+      "cli": {
+        "median_ms": 462.29,
+        "p95_ms": 528.67
+      },
+      "exec": {
+        "median_ms": 308.03,
+        "p95_ms": 380.86
+      },
+      "stdio": {
+        "median_ms": 286.67,
+        "p95_ms": 367.49
+      },
+      "http": {
+        "median_ms": 273.91,
+        "p95_ms": 306.43
+      }
+    }
+  }
+}

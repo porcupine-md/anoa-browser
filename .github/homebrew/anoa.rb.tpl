@@ -1,37 +1,38 @@
+# Rendered by scripts/update-homebrew-tap.sh into Casks/anoa.rb of porcupine-md/homebrew-tap.
+# The cask token must equal the file base name (anoa): one mismatch makes the whole tap
+# un-tappable. scripts/validate_homebrew_templates.sh checks it before every push.
 cask "anoa" do
   version "{{VERSION}}"
   sha256 "{{MACOS_SHA256}}"
 
-  # Universal (x86_64 + arm64) build — one archive for Intel and Apple Silicon.
+  # One universal (x86_64 + arm64) binary, Developer ID signed and notarized. A bare
+  # executable cannot carry a stapled ticket: Gatekeeper looks it up online on first run.
   url "https://github.com/porcupine-md/anoa-browser/releases/download/v#{version}/anoa-macos-universal.tar.gz"
-  name "Anoa Browser"
-  desc "Headless browser built on Qt6/QWebEngine with CDP support"
+  name "anoa"
+  desc "Command-line browser with CDP, MCP and a live view"
   homepage "https://github.com/porcupine-md/anoa-browser"
 
-  depends_on macos: :monterey
+  # CMAKE_OSX_DEPLOYMENT_TARGET is 14.0.
+  depends_on macos: ">= :sonoma"
 
-  app "anoa.app"
+  # v2 is a single binary on the system WebKit: no anoa.app any more. Upgrading from a v1
+  # cask removes the old app and links this binary in its place.
+  binary "anoa"
 
-  # The binary lives inside the bundle so it is covered by the app's signature
-  # and notarization ticket. The terminal viewer is a subcommand of it
-  # (`anoa terminal`), so one shim covers both entry points.
-  binary "#{appdir}/anoa.app/Contents/MacOS/anoa"
-
-  # Safety net: strip com.apple.quarantine before the app is ever launched.
-  # For a properly notarized+stapled release this is a harmless no-op (Gatekeeper
-  # trusts the stapled ticket). It only matters for an ad-hoc fallback build,
-  # where launching while quarantined would make Gatekeeper cache a reject by
-  # cdhash and the kernel SIGKILL the app thereafter. `xattr -dr` does not exist
-  # on macOS 26, so recurse with find; `|| true` tolerates a missing attribute.
-  postflight do
-    system_command "/bin/sh",
-                   args: ["-c",
-                          "/usr/bin/find #{appdir.join("anoa.app").to_s.shellescape} " \
-                          "-exec /usr/bin/xattr -d com.apple.quarantine {} + 2>/dev/null || true"]
-  end
-
+  # Only what WKWebView writes for a binary named anoa: v1 (Qt) kept its data in
+  # ~/Library/Application Support/anoa, which is the user's to delete.
   zap trash: [
-    "~/Library/Caches/anoa",
-    "~/Library/Preferences/com.porcupine-md.anoa.plist",
+    "~/Library/WebKit/anoa",
+    "~/Library/Caches/anoa/WebKit",
+    "~/Library/HTTPStorages/anoa",
   ]
+
+  caveats <<~EOS
+    anoa #{version} is v2: it drives the system WebKit (WKWebView) instead of the
+    bundled Chromium (Qt WebEngine) of v1.
+
+    v1 profiles are not migrated: v2 keeps its data in WebKit's own store
+    (~/Library/WebKit/anoa) and leaves v1's data where it was. To bring your
+    sessions over: anoa cookies import chrome (or safari, firefox, ...).
+  EOS
 end

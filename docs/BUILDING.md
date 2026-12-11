@@ -1,285 +1,118 @@
 # Building anoa
 
-Everything in this file is for people building from source or cutting releases.
-If you only want to *use* anoa, the [README](../README.md) has prebuilt
-packages for macOS, Linux and Windows and you never need to read this.
+anoa is C++20 and builds with CMake (3.20+) into one executable, `build/anoa` (`build/Release/anoa.exe` with the
+Visual Studio generator). The only third-party code is vendored in `third_party/`: nlohmann/json (header-only) and
+the SQLite amalgamation (for reading other browsers' cookie stores). There is no install rule: copy the binary
+where you want it.
 
----
+## Dependencies
 
-## Prerequisites
+**Ubuntu / Debian** (Ubuntu 22.04+, Debian 12+):
 
-| Dependency | Version | Notes |
-|---|---|---|
-| Qt6 | ≥ 6.4 | Modules: WebEngineWidgets, WebEngineCore, Network, WebSockets, Widgets |
-| CMake | ≥ 3.16 | Build system |
-| C++ compiler | C++17 | GCC ≥ 10, Clang ≥ 12, MSVC 2022 |
-
-There are no third-party dependencies beyond Qt6 — every subsystem is built on
-Qt's own classes.
-
-**Ubuntu**
-```bash
-apt install qt6-webengine-dev qt6-websockets-dev libqt6network6-dev
+```sh
+sudo apt install build-essential cmake pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev zlib1g-dev
+sudo apt install xvfb          # optional: --headless without a display, and the test suites
 ```
 
-**macOS**
-```bash
-brew install qt
+**Fedora:**
+
+```sh
+sudo dnf install gcc-c++ cmake pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel zlib-devel
+sudo dnf install xorg-x11-server-Xvfb   # optional
 ```
 
-**Windows**
-Use the [Qt Online Installer](https://www.qt.io/download). Select Qt 6.4+ with
-WebEngine and the MSVC 2022 components.
+**Arch:**
 
----
+```sh
+sudo pacman -S --needed base-devel cmake pkgconf webkit2gtk-4.1 gtk3 zlib
+sudo pacman -S --needed xorg-server-xvfb   # optional
+```
+
+CMake looks for `webkit2gtk-4.1` (libsoup 3) and falls back to `webkit2gtk-4.0` on older distributions.
+
+**macOS** (14+ to run; the deployment target is 14.0): the Xcode command line tools (`xcode-select --install`) and
+CMake (`brew install cmake`). WebKit, AppKit and zlib come with the SDK.
+
+**Windows:** Visual Studio 2022 with the "Desktop development with C++" workload, and CMake (the one Visual Studio
+ships works). At configure time CMake downloads the WebView2 SDK (`Microsoft.Web.WebView2` 1.0.2903.40) from NuGet
+into `build/webview2`; the loader and the CRT are linked statically, so the result is one `.exe`. Running it needs
+the WebView2 Runtime (preinstalled on Windows 11).
+
+**Nix:** `nix develop` gives a shell with the build inputs and Node for the tests; `nix build` builds the package.
 
 ## Build
 
-```bash
-git clone git@github.com:porcupine-md/anoa-browser.git
-cd anoa
-
-make                        # Debug build (dynamic linking)
-make release                # Release build
-make release-static         # Release build, statically linked
-make install                # Install release to INSTALL_PREFIX (default: dist/)
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j8 --target anoa
+./build/anoa --version
 ```
 
-All targets:
+Windows (Developer PowerShell):
 
-```
-make                        # Debug build (dynamic)
-make static                 # Debug build (static)
-make release                # Release build (dynamic)
-make release-static         # Release build (static)
-make install                # Install release to INSTALL_PREFIX (default: dist/)
-make install-static         # Install static release to INSTALL_PREFIX
-make test                   # Build and run tests
-make coverage               # Coverage report, gated at 80%
-make clean-all              # Remove all build dirs and dist/
-make help                   # Show all targets
+```powershell
+cmake -S . -B build
+cmake --build build --config Release -j 4
+build\Release\anoa.exe --version
 ```
 
-Override variables:
+The default build type is Release.
 
-```bash
-make release-static QT_PREFIX=/path/to/qt JOBS=8 INSTALL_PREFIX=/opt/anoa
+**Universal macOS binary** (x86_64 + arm64, what the release ships):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+cmake --build build -j
+lipo -info build/anoa
 ```
 
-### Terminal mode is POSIX-only
-
-`src/terminal/` is built on termios, `SIGWINCH` and `QSocketNotifier` over
-stdin, none of which have an MSVC equivalent. On Windows those sources are left
-out of the target entirely (`if(NOT WIN32)` in `CMakeLists.txt`) and
-`anoa terminal` reports the unsupported platform at runtime. A syntax
-check would not prove this, so `tests/integration/build_shape.test.sh` asserts
-it negatively — every `src/terminal/` reference must sit inside the guard.
-
-### Headless machines
-
-On a CI runner with no GPU:
-
-```bash
-export QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox"
-./anoa --headless --port 9222
-```
-
-`--headless` selects the offscreen platform itself, so no display server is
-needed on Linux and `DISPLAY` is never required on macOS. `--version` and
-`--help` do the same, so they work on a machine with no display at all.
-
----
-
-## Architecture
-
-```
-anoa
-├── main.cpp                  # CLI parsing, application bootstrap
-├── config/                   # Config struct from CLI flags + env vars
-├── browser/
-│   ├── anoa_browser          # QWebEngineView subclass, profiles, extensions
-│   └── browser_window        # headed-mode chrome; wraps the view, never nests in it
-├── common/url_input          # what a human typed -> something QUrl accepts
-├── http/                     # QTcpServer — /json, /json/version, /json/list, /render/*
-├── cdp/
-│   ├── cdp_proxy             # QWebSocketServer bridge, session multiplexing, auth
-│   └── cdp_extensions        # Profiler / HeapProfiler / Security domain stubs
-├── terminal/                 # `anoa terminal` — POSIX only
-│   ├── terminal_app          # event loop — QSocketNotifier(stdin) + frame QTimer
-│   ├── terminal_ui           # termios raw mode, SIGWINCH, iTerm2/kitty image protocols or
-│   │                         # ANSI half-block fallback, status bar, SGR mouse/key parsing
-│   ├── frame_backend         # transport seam — frames out, input in
-│   ├── render_http_client    # /render/* backend
-│   ├── inprocess_frame_backend # embedded backend — grabs a browser in this process
-│   ├── cdp_client            # --cdp transport — QWebSocket, id/response correlation
-│   └── cdp_frame_backend     # --cdp backend — Page.captureScreenshot / Input.*
-└── pdf/                      # Page.printToPDF interceptor
-```
-
-### The transport seam
-
-`terminal_ui.cpp` is written against `FrameBackend` alone and never opens a
-connection itself, which is what makes the three transports genuinely
-swappable. The seam is asynchronous by necessity — a WebSocket transport cannot
-answer a frame request synchronously without a nested event loop — so it is
-`frameReady` / `frameFailed` signals rather than a blocking call.
-
-### The chrome wraps the view
-
-`BrowserWindow` is a parent of `AnoaBrowser`, never a container inside it.
-`HttpServer` captures frames with `m_browser->grab()` and reports
-`m_browser->width()/height()` as the viewport that `/render/click` coordinates
-are measured in, so a toolbar living inside the view would appear in every
-screenshot and shift every click by its own height.
-
----
-
-## Releasing (maintainers)
-
-1. Bump `project(anoa VERSION ...)` in `CMakeLists.txt` and merge it.
-2. **Run the Release workflow on `workflow_dispatch` and wait for it to pass.**
-   It builds and smoke-tests every package and publishes nothing — no release,
-   no tap commit. This step is not optional; see the warning below.
-3. Tag `vX.Y.Z` and push it — via GitHub (**Releases → Draft a new release →
-   Choose a tag → Create new tag**) or `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. CI builds Linux / macOS / Windows, signs and notarizes the macOS app,
-   publishes the GitHub Release, and updates the Homebrew tap.
-
-> **Why step 2 exists.** v0.4.1 shipped a macOS app that deleted itself on first
-> run. The bundle contained an empty
-> `QtWebEngineCore.framework/Versions/Resources` — an invalid framework layout —
-> so Gatekeeper SIGKILLed the process and removed the app, and the user saw
-> brew's *"It seems the App source is not there"* on their next upgrade.
->
-> Every check passed. `spctl --assess` answered *"accepted, source=Notarized
-> Developer ID"*. The stray directory came back **after** that guard and before
-> `tar`, so the thing that was verified was not the thing that was published.
-> The Package step now purges again, verifies the signature, and extracts the
-> finished archive to verify that too — but the general rule is the one worth
-> remembering: **verify the artifact, not the working tree.**
-
-The tag name is what the built binary reports: CI passes it through
-`ANOA_VERSION_OVERRIDE`. Keep the `CMakeLists.txt` version equal to it — a
-mismatch shows up as a binary that disagrees with the release it came from.
-
-Tag pushes **require** the macOS signing secrets (`MACOS_CERT_P12_BASE64`,
-`MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) — CI fails
-fast if any are missing, so an unsigned build can never be released. Without
-`HOMEBREW_TAP_TOKEN` the tap update is skipped with a warning rather than
-failing the release.
-
-To exercise the pipeline without publishing, run the Release workflow manually
-(`workflow_dispatch`): it builds and smoke-tests every package, and creates no
-release and no tap commit.
-
-If the tap update was skipped or failed, resync it without re-running the
-release: **Actions → Update Homebrew tap → Run workflow**, or
-`gh workflow run update-homebrew-tap.yml -f tag=vX.Y.Z`. Leave `tag` empty to
-sync the latest release; the run is idempotent and pushes nothing when the tap
-already matches.
-
-## Distro packages (OBS)
-
-The recipes in `packaging/obs/` build anoa against the **distribution's own
-Qt**, not a bundled copy — the opposite of every other channel here. The
-openSUSE Build Service compiles and hosts the result for openSUSE, Fedora,
-Debian and Ubuntu from that one set of files.
-
-Publish a release to it the same way the tap is resynced: **Actions → Update
-OBS → Run workflow**, or `gh workflow run update-obs.yml -f tag=vX.Y.Z`. Leave
-`tag` empty for the latest release. The run is idempotent and commits nothing
-when OBS already matches. It needs `OBS_USERNAME` and `OBS_PASSWORD` secrets
-and an `OBS_PROJECT` variable; without them it warns and exits 0 rather than
-failing, like the tap.
-
-Two things a packager has to get right, both of which cost a late and
-confusing failure when they are wrong:
-
-- **`PORTABLE_RPATH=OFF`.** Left on, the installed binary carries an RPATH of
-  `$ORIGIN/lib` naming a directory no package ships, and it does not start.
-- **`CMAKE_BUILD_TYPE=RelWithDebInfo`, not `Release`.** `CMakeLists.txt` adds a
-  link-time `-s` under `Release`, which strips the binary before rpm can
-  extract debug information from it. The build then fails at packaging time
-  with *"Empty %files file debugsourcefiles.list"* — a message that says
-  nothing about the strip flag that caused it.
-
-`scripts/validate_packaging.sh` checks both, plus that every path the spec
-claims is one CMake actually installs and that the Qt floor in the recipes
-matches `find_package(Qt6 ...)`. It runs in CI on every push and again on the
-rendered files before they are pushed to OBS — verify the artifact, not the
-working tree.
-
-**Ubuntu 22.04 cannot be targeted.** It ships Qt 6.2, below the 6.4 floor the
-build declares. Debian 12 ships exactly 6.4.2 and works; Ubuntu 24.04 works.
-22.04 users want the AppImage, which exists precisely because its glibc 2.35
-floor reaches further back than a distro package can.
-
-### Verifying a release actually shipped
-
-Green CI is not the same as a working install. Worth checking by hand:
-
-```bash
-# the tap's checksum must match the published asset, or brew install fails for everyone
-curl -fsSL https://github.com/porcupine-md/anoa-browser/releases/download/vX.Y.Z/anoa-macos-universal.tar.gz \
-  | shasum -a 256
-
-# and what brew now offers
-brew update && brew info --cask porcupine-md/tap/anoa
-```
-
----
+The version is `kAppVersion` in `src/common.hpp`; the release workflow refuses a tag that disagrees with it, and
+`flake.nix` carries the same number.
 
 ## Tests
 
-```bash
-make test        # unit suites (QTest + CTest)
-make coverage    # same, with a coverage gate at 80%
+The suites are Node scripts in `test/` that start `build/anoa` and drive it (Node 22; `ANOA_BIN=<path>` points
+them at another binary).
+
+```sh
+cd test && npm ci
+node transport.mjs                                       # agent transports + auth (macOS/Linux)
+node --test --test-timeout=60000 agent_cli.test.mjs      # agent CLI
+node --test --test-timeout=60000 v1compat.test.mjs       # v1 flags, --config, /render, terminal aliases
+node --test --test-timeout=60000 cookies_import.test.mjs # cookies import / --import
+npx vitest run                                           # MCP over HTTP, CLI/MCP parity
+node mcp_stdio.mjs                                       # MCP over stdio
+node phase3.mjs && node sweep.mjs                        # every command and tool: CLI, MCP stdio, MCP HTTP
+node screencast.mjs && node viewer.mjs                   # CDP screencast; the /view viewer
+node inspect.mjs && node remote.mjs                      # inspector data; banner, token, --bind, handoff
+node parallel.mjs                                        # several tabs at once
+node terminal.mjs                                        # `anoa terminal` through a pty (macOS/Linux)
+node smoke.mjs && node playwright.mjs                    # Puppeteer / Playwright over CDP
 ```
 
-The container suite needs an image rather than a build:
+`ANOA_HEADLESS=1` runs `smoke.mjs` and `playwright.mjs` headless; `ANOA_HEADLESS=0` runs `screencast.mjs` with a
+window. On Linux without a display, the headless suites need nothing (anoa starts its own Xvfb); the windowed ones
+run under `xvfb-run -a dbus-run-session -- …`. `.github/workflows/ci.yml` has the exact list per OS.
 
-```bash
-docker build -t anoa:test .
-tests/e2e/container_e2e.sh anoa:test
+Unit tests (C++, no browser):
+
+```sh
+cmake --build build --target terminal-unit && ./build/terminal-unit   # terminal input parser, renderers (macOS/Linux)
+cmake --build build --target import-unit && ./build/import-unit       # cookie decoders: Chrome, Firefox, Safari
 ```
 
-It picks whichever of docker or podman can actually see that tag, because on a
-machine with both they keep separate image stores and "docker exists" is no
-reason to believe docker has the image podman just built.
+Everything on Linux in a container (Ubuntu 24.04, WebKitGTK under Xvfb), from the repository root:
 
-Integration and regression suites live in `tests/`:
+```sh
+docker build -f test/linux.Dockerfile -t anoa-linux . && docker run --rm anoa-linux
+```
 
-| Suite | Runner | Notes |
-|---|---|---|
-| `tests/unit/` | QTest + CTest | config parsing, PPM decoding, the terminal UI |
-| `tests/integration/*.test.js` | vitest | HTTP, CDP proxy, profiles, PDF, extensions |
-| `tests/integration/*.test.sh` | bash | port layout, build shape, Qt floor |
-| `tests/e2e/` | Playwright + Puppeteer | connect over CDP to a running binary |
-| `tests/regression/smoke.sh` | bash | end-to-end sanity |
-| `tests/e2e/container_e2e.sh` | bash | the container image, against a real release |
+Distribution checks: `test/install_test.sh` runs `scripts/install.sh` against a fake release,
+`scripts/validate_homebrew_templates.sh` checks the cask template, and `test/container.local.Dockerfile` +
+`test/container_e2e.sh` build and test the container image from a checkout.
 
-The bash suites need `nc` (netcat) to wait for readiness — without it every
-browser-launching case fails identically and the errors look like GPU problems.
+## Releases
 
-**On macOS two suites cannot run.** `terminal_http.test.js` and
-`terminal_cdp.test.js` drive a pty through GNU `script -q -c`; macOS ships BSD
-`script`, which has no `-c`, so both skip themselves. `port_layout.test.sh`
-fails several cases on bash 3.2 (macOS's `/bin/bash`) because an empty array
-expansion under `nounset` is an error there. Neither is a behaviour difference —
-check both on Linux or in CI before believing a regression.
-
-
-Four static libraries carry the logic the unit suite can reach, and every one of
-them is Qt6::Core only because the unit CI job builds no WebEngine at all:
-
-| Target | Source |
-|---|---|
-| `anoa-config-lib` | `src/config/config.cpp` |
-| `anoa-terminal-bytes-lib` | `src/terminal/frame_bytes.cpp` |
-| `anoa-terminal-ui-lib` | `src/terminal/terminal_ui.cpp` |
-| `anoa-tab-ids-lib` | `src/browser/tab_ids.cpp` |
-
-A source never joins an existing one of these to save a target: they are separate
-so that adding a WebEngine dependency to any of them fails loudly rather than
-quietly pulling WebEngine into the unit job. `make coverage` measures all four,
-and the `COVERAGE_MIN` gate applies to each.
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: a signed and notarized universal macOS binary, Linux
+x86_64 and aarch64 (built on Ubuntu 22.04 for the oldest glibc), Windows x86_64, `SHA256SUMS`, the GitHub Release
+and the Homebrew cask. `container.yml` then builds `ghcr.io/porcupine-md/anoa-browser` from the release tarball.

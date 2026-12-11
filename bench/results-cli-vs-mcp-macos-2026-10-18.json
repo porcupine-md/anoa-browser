@@ -1,0 +1,263 @@
+{
+  "meta": {
+    "date": "2026-10-18T15:17:31.197Z",
+    "platform": "darwin",
+    "arch": "arm64",
+    "n": 30,
+    "version": "anoa-engine 0.1.2"
+  },
+  "results": {
+    "status": {
+      "cli": {
+        "median_ms": 5.22,
+        "p95_ms": 6.93
+      },
+      "exec": {
+        "median_ms": 0.39,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.14,
+        "p95_ms": 1.49
+      },
+      "http": {
+        "median_ms": 1.2,
+        "p95_ms": 1.65
+      }
+    },
+    "eval": {
+      "cli": {
+        "median_ms": 4.88,
+        "p95_ms": 5.8
+      },
+      "exec": {
+        "median_ms": 0.45,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.06,
+        "p95_ms": 1.27
+      },
+      "http": {
+        "median_ms": 1.08,
+        "p95_ms": 1.26
+      }
+    },
+    "get text": {
+      "cli": {
+        "median_ms": 4.86,
+        "p95_ms": 5.72
+      },
+      "exec": {
+        "median_ms": 0.41,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.04,
+        "p95_ms": 1.24
+      },
+      "http": {
+        "median_ms": 1.09,
+        "p95_ms": 1.52
+      }
+    },
+    "snapshot -i": {
+      "cli": {
+        "median_ms": 6.19,
+        "p95_ms": 7.2
+      },
+      "exec": {
+        "median_ms": 0.93,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.69,
+        "p95_ms": 2.04
+      },
+      "http": {
+        "median_ms": 1.74,
+        "p95_ms": 2.18
+      }
+    },
+    "snapshot": {
+      "cli": {
+        "median_ms": 6.16,
+        "p95_ms": 7.07
+      },
+      "exec": {
+        "median_ms": 0.91,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.7,
+        "p95_ms": 1.96
+      },
+      "http": {
+        "median_ms": 1.71,
+        "p95_ms": 2.6
+      }
+    },
+    "find role button": {
+      "cli": {
+        "median_ms": 5.52,
+        "p95_ms": 6.35
+      },
+      "exec": {
+        "median_ms": 0.65,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.32,
+        "p95_ms": 1.6
+      },
+      "http": {
+        "median_ms": 1.39,
+        "p95_ms": 1.84
+      }
+    },
+    "fill": {
+      "cli": {
+        "median_ms": 5.25,
+        "p95_ms": 6.06
+      },
+      "exec": {
+        "median_ms": 0.46,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.11,
+        "p95_ms": 1.34
+      },
+      "http": {
+        "median_ms": 1.13,
+        "p95_ms": 1.46
+      }
+    },
+    "click": {
+      "cli": {
+        "median_ms": 50.15,
+        "p95_ms": 52.98
+      },
+      "exec": {
+        "median_ms": 40.41,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 39.2,
+        "p95_ms": 40.05
+      },
+      "http": {
+        "median_ms": 40.63,
+        "p95_ms": 41.35
+      }
+    },
+    "press": {
+      "cli": {
+        "median_ms": 49.82,
+        "p95_ms": 50.8
+      },
+      "exec": {
+        "median_ms": 40.05,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 39.43,
+        "p95_ms": 39.79
+      },
+      "http": {
+        "median_ms": 40.44,
+        "p95_ms": 41.74
+      }
+    },
+    "scroll": {
+      "cli": {
+        "median_ms": 4.69,
+        "p95_ms": 7.51
+      },
+      "exec": {
+        "median_ms": 0.43,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 1.13,
+        "p95_ms": 1.49
+      },
+      "http": {
+        "median_ms": 1.05,
+        "p95_ms": 1.68
+      }
+    },
+    "cookies": {
+      "cli": {
+        "median_ms": 3.98,
+        "p95_ms": 11.03
+      },
+      "exec": {
+        "median_ms": 0.23,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 0.46,
+        "p95_ms": 0.79
+      },
+      "http": {
+        "median_ms": 0.55,
+        "p95_ms": 0.77
+      }
+    },
+    "open": {
+      "cli": {
+        "median_ms": 10.4,
+        "p95_ms": 11.68
+      },
+      "exec": {
+        "median_ms": 4.97,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 5.99,
+        "p95_ms": 6.97
+      },
+      "http": {
+        "median_ms": 5.97,
+        "p95_ms": 7.43
+      }
+    },
+    "screenshot": {
+      "cli": {
+        "median_ms": 17,
+        "p95_ms": 18.29
+      },
+      "exec": {
+        "median_ms": 11.24,
+        "p95_ms": null
+      },
+      "stdio": {
+        "median_ms": 12.19,
+        "p95_ms": 12.8
+      },
+      "http": {
+        "median_ms": 12.62,
+        "p95_ms": 13.64
+      }
+    },
+    "flow (5 steps)": {
+      "cli": {
+        "median_ms": 74.95,
+        "p95_ms": 81.95
+      },
+      "exec": {
+        "median_ms": 46.01,
+        "p95_ms": 54.78
+      },
+      "stdio": {
+        "median_ms": 50.57,
+        "p95_ms": 51.86
+      },
+      "http": {
+        "median_ms": 50.22,
+        "p95_ms": 52.96
+      }
+    }
+  }
+}

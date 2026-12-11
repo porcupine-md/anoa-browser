@@ -1,6 +1,0 @@
-{
-  "port": 8081,
-  "headless": true,
-  "noSandbox": true,
-  "authToken": "testtoken-from-file"
-}

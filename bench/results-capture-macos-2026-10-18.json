@@ -1,0 +1,142 @@
+{
+  "meta": {
+    "date": "2026-10-18T16:23:39.913Z",
+    "platform": "darwin",
+    "arch": "arm64",
+    "n": 30
+  },
+  "results": [
+    {
+      "size": "1280x800",
+      "page": "still",
+      "format": "png",
+      "ms_median": 11.8,
+      "ms_p95": 13.5,
+      "max_fps": 84.7,
+      "kb_median": 183,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1280x800",
+      "page": "still",
+      "format": "jpeg q70",
+      "ms_median": 12.1,
+      "ms_p95": 14.5,
+      "max_fps": 82.6,
+      "kb_median": 183,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1280x800",
+      "page": "still",
+      "format": "jpeg q50",
+      "ms_median": 12.9,
+      "ms_p95": 14.7,
+      "max_fps": 77.5,
+      "kb_median": 183,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1280x800",
+      "page": "animated",
+      "format": "png",
+      "ms_median": 11.2,
+      "ms_p95": 16.1,
+      "max_fps": 89.3,
+      "kb_median": 179,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1280x800",
+      "page": "animated",
+      "format": "jpeg q70",
+      "ms_median": 11.6,
+      "ms_p95": 12.7,
+      "max_fps": 86.2,
+      "kb_median": 179,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1280x800",
+      "page": "animated",
+      "format": "jpeg q50",
+      "ms_median": 11.6,
+      "ms_p95": 13.3,
+      "max_fps": 86.2,
+      "kb_median": 179,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "still",
+      "format": "png",
+      "ms_median": 18.5,
+      "ms_p95": 21.4,
+      "max_fps": 54.1,
+      "kb_median": 225,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "still",
+      "format": "jpeg q70",
+      "ms_median": 18.2,
+      "ms_p95": 19.5,
+      "max_fps": 54.9,
+      "kb_median": 225,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "still",
+      "format": "jpeg q50",
+      "ms_median": 18.1,
+      "ms_p95": 18.7,
+      "max_fps": 55.2,
+      "kb_median": 225,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "animated",
+      "format": "png",
+      "ms_median": 18,
+      "ms_p95": 19.6,
+      "max_fps": 55.6,
+      "kb_median": 218,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "animated",
+      "format": "jpeg q70",
+      "ms_median": 18.1,
+      "ms_p95": 18.8,
+      "max_fps": 55.2,
+      "kb_median": 218,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    },
+    {
+      "size": "1920x1080",
+      "page": "animated",
+      "format": "jpeg q50",
+      "ms_median": 18,
+      "ms_p95": 18.6,
+      "max_fps": 55.6,
+      "kb_median": 218,
+      "identical_pct": 100,
+      "hash_ms": 0.1
+    }
+  ]
+}

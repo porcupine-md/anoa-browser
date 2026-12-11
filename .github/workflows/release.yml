@@ -1,481 +1,89 @@
 name: Release
 
+# Tag pushes (vX.Y.Z) build, sign, publish the GitHub Release and update the Homebrew tap.
+# Manual runs build and smoke-test every asset without publishing anything; they fall back
+# to ad-hoc signing when the macOS secrets are missing. A tag push REFUSES to publish an
+# unsigned macOS binary.
+#
+# Asset names are v1's, so every channel's URL pattern survives the move to v2:
+#   anoa-macos-universal.tar.gz  anoa-linux-x86_64.tar.gz  anoa-linux-aarch64.tar.gz
+#   anoa-windows-x86_64.zip      SHA256SUMS
+# Each archive holds the binary (anoa / anoa.exe), LICENSE and README.md at its top level.
 on:
   push:
-    tags:
-      - 'v*.*.*'
-  # Manual runs build and smoke-test all packages without publishing —
-  # the release/tap steps only run for tag pushes. Tag pushes REQUIRE the
-  # macOS signing secrets (guarded below): an unsigned release must never
-  # reach GitHub Releases / the Homebrew tap.
+    tags: ['v*.*.*']
   workflow_dispatch:
-
-env:
-  QT_VERSION: '6.7.3'
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-linux:
-    name: Linux ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    strategy:
-      # Both architectures run the SAME steps. Copying the job and editing the
-      # names is how the two drift, and the packaging steps below are where
-      # every hard-won detail lives — the host-first split, the plugin
-      # dependency guard, the AppImage runtime.
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-22.04
-            qt_host: linux
-            qt_arch: linux_gcc_64
-            qt_version: '6.7.3'
-            # The oldest base this bundle claims to run on, used by the bare
-            # smoke test below. Built on 22.04, so bookworm's glibc 2.36 is
-            # comfortably enough.
-            bare_image: 'debian:12-slim'
-          - arch: aarch64
-            # 22.04 with a newer compiler, rather than 24.04.
-            #
-            # glibc comes from the base image and decides how far the bundle
-            # reaches; GCC only has to be new enough for Qt's moc. Building on
-            # 24.04 satisfied moc but raised the floor to glibc 2.39, which
-            # excludes Debian 12 and Ubuntu 22.04 — the two most common systems
-            # on an ARM board. Verified on a real RK3588 running bookworm
-            # (glibc 2.36): every bundled library demanded GLIBC_2.38 and
-            # nothing ran.
-            #
-            # So: jammy's glibc 2.35, and gcc-12 installed on top for moc.
-            runner: ubuntu-22.04-arm
-            qt_host: linux_arm64
-            qt_arch: linux_gcc_arm64
-            # The same Qt as x86_64. Qt 6.8+ is not an option here at all:
-            # its arm64 *moc* binary requires GLIBC_2.38, so it cannot run on
-            # jammy, and building on 24.04 to satisfy it raises the bundle's
-            # floor to glibc 2.39 — which excludes Debian 12 and Ubuntu 22.04,
-            # the two most common systems on an ARM board. Verified on an
-            # RK3588 running bookworm: every bundled library demanded
-            # GLIBC_2.38 and nothing ran.
-            qt_version: '6.7.3'
-            # Bookworm, the same base x86_64 is tested against: built on
-            # jammy's glibc 2.35, this bundle is expected to run there. That is
-            # the whole point of building on 22.04 rather than 24.04.
-            bare_image: 'debian:12-slim'
-
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ matrix.qt_version }}
-          host: ${{ matrix.qt_host }}
-          target: desktop
-          arch: ${{ matrix.qt_arch }}
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ matrix.qt_version }}-${{ matrix.qt_arch }}
-
-      - name: Install system dependencies
+      # The tag names the release, kAppVersion is what the binary says: they must agree, or the
+      # cask, the container tag and `anoa --version` would disagree about what was shipped.
+      - id: v
         run: |
-          # libevent and libminizip are needed for aarch64 and harmless on
-          # x86_64. Qt's official arm64 WebEngineCore links them from the
-          # SYSTEM, while the x86_64 build carries its own — so the arm64 link
-          # failed with undefined references to event_base_new and
-          # zipOpenNewFileInZip4_64 while x86_64 built cleanly from the same
-          # source. Installed for both rather than branching the matrix: two
-          # small packages cost less than a conditional that can rot.
-          sudo apt-get install -y libcups2-dev file patchelf \
-                                  libevent-dev libminizip-dev
-          # Qt's arm64 WebEngineCore links libwebp.so.6, which no supported
-          # Ubuntu ships — jammy has libwebp7 and the soname is not compatible.
-          # Focal's is the last one, and it is the SECURITY-UPDATED build:
-          # Ubuntu's tracker records CVE-2023-4863 as fixed in
-          # 0.6.1-2ubuntu0.20.04.3, which is this package. Ubuntu backports
-          # fixes without moving the upstream version, so 0.6.1 alone says
-          # nothing about whether it is patched.
-          if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            webp_deb=libwebp6_0.6.1-2ubuntu0.20.04.3_arm64.deb
-            curl -fsSL -O "http://ports.ubuntu.com/ubuntu-ports/pool/main/libw/libwebp/${webp_deb}"
-            dpkg-deb -x "${webp_deb}" /tmp/webp6
-            sudo cp -a /tmp/webp6/usr/lib/aarch64-linux-gnu/libwebp.so.6* /usr/lib/aarch64-linux-gnu/
-            sudo ldconfig
-            rm -f "${webp_deb}"
-          fi
-
-      - name: Configure & Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR \
-            -DANOA_VERSION_OVERRIDE="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}"
-          cmake --build build --parallel
-
-      - name: Package portable bundle
-        run: |
-          bundle=dist/anoa
-          mkdir -p "$bundle"/lib "$bundle"/lib/qt6/libexec "$bundle"/resources "$bundle"/translations/qtwebengine_locales
-
-          # Libraries that must come from the host, never from the bundle.
-          #
-          # glibc and friends only. The GL stack is handled further down: it
-          # cannot simply be excluded, because then the bundle needs packages
-          # from the host that a bare container does not have, and --headless —
-          # which needs no GL at all — stops working. It is separated instead.
-          HOST_LIBS='^libc\.so|^libm\.so|^libpthread\.so|^libdl\.so|^librt\.so|^ld-linux'
-
-          # Binary — one executable; terminal mode is `anoa terminal`.
-          cp build/anoa "$bundle/anoa"
-          chmod +x "$bundle/anoa"
-          patchelf --set-rpath '$ORIGIN/lib' "$bundle/anoa"
-
-          # Iteratively copy ALL shared lib dependencies
-          # Exclude glibc/core libs that MUST come from the host system
-          # Pass 1: direct deps of the binary
-          ldd "$bundle/anoa" | grep "=> /" | awk '{print $3}' | sort -u | while read lib; do
-            base=$(basename "$lib")
-            echo "$base" | grep -qE "$HOST_LIBS" && continue
-            cp -vn "$lib" "$bundle/lib/" 2>/dev/null || true
-          done
-
-          # Qt plugins
-          for dir in platforminputcontexts platforms platformthemes xcbglintegrations imageformats iconengines tls; do
-            [ -d "$QT_ROOT_DIR/plugins/$dir" ] && cp -r "$QT_ROOT_DIR/plugins/$dir" "$bundle/lib/"
-          done
-
-          # Qt WebEngine: libs, helper process, resources, translations
-          cp "$QT_ROOT_DIR/lib/libQt6WebEngine"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6WebChannel"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6Qml"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6Quick"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6Positioning"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6Network"*so* "$bundle/lib/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/lib/libQt6OpenGL"*so* "$bundle/lib/" 2>/dev/null || true
-          # QtWebEngineProcess — in Qt6 it lives in libexec/
-          if [ -f "$QT_ROOT_DIR/libexec/QtWebEngineProcess" ]; then
-            cp "$QT_ROOT_DIR/libexec/QtWebEngineProcess" "$bundle/lib/qt6/libexec/"
-          elif [ -f "$QT_ROOT_DIR/lib/QtWebEngineProcess" ]; then
-            cp "$QT_ROOT_DIR/lib/QtWebEngineProcess" "$bundle/lib/qt6/libexec/"
-          fi
-          chmod +x "$bundle/lib/qt6/libexec/QtWebEngineProcess" 2>/dev/null || true
-          # Resources & translations
-          cp -r "$QT_ROOT_DIR/resources/"* "$bundle/resources/" 2>/dev/null || true
-          cp "$QT_ROOT_DIR/translations/qtwebengine_"*.qm "$bundle/translations/" 2>/dev/null || true
-          cp -r "$QT_ROOT_DIR/translations/qtwebengine_locales/"* "$bundle/translations/qtwebengine_locales/" 2>/dev/null || true
-
-          # Transitive closure — and it has to run HERE, after the plugins and
-          # the WebEngine libraries are in place, over everything including the
-          # subdirectories they live in.
-          #
-          # It used to run before the plugins were copied, and to iterate
-          # "$bundle"/lib/*.so*, which does not descend. Between them, no
-          # plugin's dependencies were ever walked: the bundle shipped
-          # lib/platforms/libqxcb.so with fourteen libraries missing, its own
-          # libQt6XcbQpa.so.6 among them. `--headless` hid it — the offscreen
-          # plugin needs almost nothing — so every test passed while a bare
-          # `anoa` on a desktop died with "Could not load the Qt platform
-          # plugin xcb" and a core dump.
-          for pass in 1 2 3 4 5 6; do
-            count_before=$(find "$bundle/lib" -name '*.so*' | wc -l)
-            find "$bundle/lib" -name '*.so*' -type f -print0 | while IFS= read -r -d '' f; do
-              ldd "$f" 2>/dev/null | grep "=> /" | awk '{print $3}' | while read lib; do
-                base=$(basename "$lib")
-                echo "$base" | grep -qE "$HOST_LIBS" && continue
-                cp -n "$lib" "$bundle/lib/" 2>/dev/null || true
-              done
-            done
-            count_after=$(find "$bundle/lib" -name '*.so*' | wc -l)
-            [ "$count_after" -eq "$count_before" ] && break
-          done
-
-          # Fix RPATH on all bundled .so files and QtWebEngineProcess
-          for so in "$bundle"/lib/*.so* "$bundle/lib/qt6/libexec/QtWebEngineProcess"; do
-            [ -f "$so" ] && [ ! -L "$so" ] && patchelf --set-rpath '$ORIGIN' "$so" 2>/dev/null || true
-          done
-          # Plugins live a level down (lib/platforms/, lib/imageformats/, …) and
-          # resolve their Qt libraries from lib/ above them, so $ORIGIN alone
-          # would not find them.
-          find "$bundle/lib" -mindepth 2 -name '*.so*' -type f -print0 \
-            | while IFS= read -r -d '' so; do
-                patchelf --set-rpath '$ORIGIN/..' "$so" 2>/dev/null || true
-              done
-
-          # Determine absolute Qt lib path for QtWebEngineProcess RPATH
-          # The process needs to find Qt libs that are one dir up from libexec/
-          patchelf --set-rpath '$ORIGIN/..' "$bundle/lib/qt6/libexec/QtWebEngineProcess" 2>/dev/null || true
-
-          # The GL stack goes in its own directory, used only as a fallback.
-          #
-          # Libraries that have to come from the host whenever the host has
-          # them, kept out of the default search path so ours cannot shadow.
-          # anoa.sh puts back only the ones the host is actually missing.
-          #
-          # libGL/libGLX/libGLdispatch/libEGL/libOpenGL are GLVND *dispatch*
-          # layers whose job is to find the driver installed on the machine they
-          # run on, so a vendored copy hunts for the build box's driver instead.
-          #
-          # libX11 and libstdc++ belong here for a different reason: the host's
-          # Mesa is dlopen()ed into our process, and it is built against the
-          # host's. Bisecting a real Ubuntu 24.04 box one library at a time,
-          # with glxinfo counting usable FBConfigs, named exactly these two out
-          # of the whole bundle — 320 configs became 0 with either one in front:
-          #
-          #   libX11.so.6       320 -> 0
-          #   libstdc++.so.6    320 -> 0
-          #
-          # which is "qglx_findConfig: Failed to finding matching FBConfig /
-          # Could not initialize GLX / Aborted". Nothing else in the bundle
-          # moved the number. This costs nothing in reach: glibc is already
-          # host-only, so the bundle already requires a host no older than the
-          # builder.
-          #
-          # None of them can simply be dropped. The binary links libOpenGL.so.0
-          # and libEGL.so.1 directly, and a bare container has no GL packages at
-          # all, so excluding them outright broke --headless, which needs no GL
-          # whatsoever.
-          #
-          # NSS joins them for a third reason, found by an AppImage smoke test
-          # on a GitHub runner:
-          #
-          #   nss_util.cc(239) Error initializing NSS with a persistent database
-          #     libsoftokn3.so: cannot open shared object file
-          #
-          # libnss3.so is a link-time dependency, so the walk above bundles it —
-          # but NSS loads libsoftokn3, libfreebl3 and libnssckbi at RUNTIME, so
-          # ldd never names them and no dependency walk can find them. The
-          # bundled libnss3 then shadows the host's complete, coherent set and
-          # goes looking for modules that were never packaged. Chromium reads
-          # certificates through NSS, so the symptom is that every HTTPS page
-          # fails while everything local still works.
-          #
-          # Host-first fixes it wherever NSS is installed, which is every
-          # ordinary distro. A host with no NSS at all still needs libnss3 —
-          # the Dockerfile has always installed it for exactly this reason.
-          mkdir -p "$bundle/lib/hostfirst"
-          for hf in libGL.so libGLX.so libGLdispatch.so libEGL.so libOpenGL.so libglapi.so \
-                    libX11.so libstdc++.so \
-                    libnss3.so libnssutil3.so libsmime3.so libnspr4.so \
-                    libplc4.so libplds4.so; do
-            for f in "$bundle"/lib/${hf}*; do
-              [ -e "$f" ] && mv "$f" "$bundle/lib/hostfirst/" 2>/dev/null || true
-            done
-          done
-          echo "host-first: $(ls "$bundle/lib/hostfirst" 2>/dev/null | tr '\n' ' ')"
-
-          # Wrapper script (primary entry point)
-          cp resources/anoa.sh "$bundle/anoa.sh"
-          chmod +x "$bundle/anoa.sh"
-
-          # Same reason as the macOS bundle below: without this directory,
-          # every start logs a failed DIR_APP_DICTIONARIES override.
-          mkdir -p "$bundle/qtwebengine_dictionaries"
-
-          # qt.conf: lets Qt resolve plugins/libexec/resources from the bundle
-          # even without the wrapper's environment variables.
-          cat > "$bundle/qt.conf" <<'QTCONF'
-          [Paths]
-          Prefix = .
-          Plugins = lib
-          LibraryExecutables = lib/qt6/libexec
-          Data = .
-          Translations = translations
-          QTCONF
-
-          tar czf anoa-linux-${{ matrix.arch }}.tar.gz -C dist anoa
-
-      - name: Smoke test the portable bundle
-        run: |
-          # Extract to a fresh dir and launch WITHOUT the build's Qt on the
-          # library path — proves the bundle is self-contained.
-          mkdir -p /tmp/bundle-test && tar xzf anoa-linux-${{ matrix.arch }}.tar.gz -C /tmp/bundle-test
-          cd /tmp/bundle-test/anoa
-
-          # Every bundled plugin must resolve. This is the check that was
-          # missing: the suite below only exercises --headless, which loads the
-          # offscreen plugin and needs almost nothing, so a bundle whose xcb
-          # plugin was missing fourteen libraries passed every test and then
-          # died with a core dump the first time somebody ran `anoa` on a
-          # desktop. Checked with ldd rather than by launching, because a CI
-          # runner has no X server to launch into.
-          missing=0
-          while IFS= read -r plugin; do
-            gaps="$(LD_LIBRARY_PATH="$PWD/lib" ldd "$plugin" 2>/dev/null | grep 'not found' || true)"
-            if [ -n "$gaps" ]; then
-              echo "::error::$plugin cannot resolve:"; echo "$gaps"
-              missing=1
+          set -euo pipefail
+          src="$(sed -n 's/.*kAppVersion = "\([^"]*\)".*/\1/p' src/common.hpp)"
+          [ -n "$src" ] || { echo "::error::kAppVersion not found in src/common.hpp"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "$tag" != "$src" ]; then
+              echo "::error::tag ${GITHUB_REF_NAME} does not match kAppVersion ${src} (src/common.hpp)"
+              exit 1
             fi
-          done < <(find lib -mindepth 2 -name '*.so' -type f -not -path 'lib/hostfirst/*')
-          [ "$missing" -eq 0 ] || { echo "::error::the bundle ships plugins it cannot load"; exit 1; }
-          echo "all bundled plugins resolve their dependencies"
-          env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
-            ./anoa.sh --headless --no-sandbox --port 9333 &
-          BROWSER_PID=$!
-          for i in $(seq 1 60); do
-            curl -sf http://127.0.0.1:9333/json/version && break
-            sleep 1
-          done
-          curl -sf http://127.0.0.1:9333/json/version | grep -q Browser
-          curl -sf "http://127.0.0.1:9333/render/screenshot.png" -o /tmp/frame.png
-          file /tmp/frame.png | grep -q "PNG image data"
-          # Terminal mode is the same binary, reached through the wrapper — the
-          # raw ./anoa has no LD_LIBRARY_PATH/QT_PLUGIN_PATH and must
-          # never be the documented entry point. Stripping the build's Qt off
-          # the environment again proves terminal mode is self-contained too.
-          env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH \
-            ./anoa.sh terminal --help > /tmp/term-help.txt
-          grep -q -- '--gfx' /tmp/term-help.txt
-          kill $BROWSER_PID
-
-      # The AppImage is the same bundle in a self-mounting file: one download,
-      # chmod +x, run. It is built from dist/anoa rather than from a fresh
-      # deploy so it inherits every decision above, including which libraries
-      # come from the host.
-      - name: Build the AppImage
-        run: |
-          scripts/build-appimage.sh dist/anoa anoa-${{ matrix.arch }}.AppImage
-
-      # The AppImage on a host with nothing on it. The runner is a full Ubuntu,
-      # so it can only prove the payload is intact — this proves the thing
-      # users actually hit, and does it natively on both architectures.
-      - name: Smoke test the AppImage on a bare container
-        run: |
-          cat > /tmp/bare.sh <<'BARE'
-          A=/work/anoa-${{ matrix.arch }}.AppImage
-          cd /tmp
-          v="$(APPIMAGE_EXTRACT_AND_RUN=1 $A --version 2>/dev/null)"
-          echo "bare container reports: [$v]"
-          case "$v" in "anoa "*) ;; *) echo "::error::no version on a bare host"; exit 1 ;; esac
-          APPIMAGE_EXTRACT_AND_RUN=1 $A --headless --no-sandbox --port 9555 >/tmp/b.log 2>&1 &
-          for i in $(seq 1 90); do (echo > /dev/tcp/127.0.0.1/9555) 2>/dev/null && break; sleep 1; done
-          (echo > /dev/tcp/127.0.0.1/9555) 2>/dev/null || { echo "::error::browser did not start"; exit 1; }
-          # eval needs no page, no certificates and no NSS — the honest floor
-          # for "runs at all with nothing installed".
-          got="$(APPIMAGE_EXTRACT_AND_RUN=1 $A eval '6*7' --port 9555 2>/dev/null)"
-          echo "bare container eval 6*7: [$got]"
-          [ "$got" = "42" ] || { echo "::error::eval failed on a bare host"; exit 1; }
-          BARE
-          docker run --rm -v "$PWD:/work" -v /tmp/bare.sh:/tmp/bare.sh \
-            ${{ matrix.bare_image }} bash /tmp/bare.sh
-
-      - name: Smoke test the AppImage
-        run: |
-          # Runs the real file, not an extracted copy: a GitHub runner has no
-          # FUSE, so this also proves the embedded runtime falls back cleanly
-          # rather than only proving the payload is intact.
-          chmod +x anoa-${{ matrix.arch }}.AppImage
-          version="$(APPIMAGE_EXTRACT_AND_RUN=1 ./anoa-${{ matrix.arch }}.AppImage --version)"
-          echo "AppImage reports: $version"
-          case "$version" in
-            "anoa "*) ;;
-            *) echo "::error::AppImage did not report a version"; exit 1 ;;
-          esac
-
-          # The one thing a packaging mistake breaks first, and the reason the
-          # tarball smoke test exists in the same shape above.
-          APPIMAGE_EXTRACT_AND_RUN=1 ./anoa-${{ matrix.arch }}.AppImage \
-            --headless --no-sandbox --port 9444 &
-          for i in $(seq 1 45); do
-            (echo > /dev/tcp/127.0.0.1/9444) 2>/dev/null && break
-            sleep 1
-          done
-          (echo > /dev/tcp/127.0.0.1/9444) 2>/dev/null \
-            || { echo "::error::AppImage browser never came up"; exit 1; }
-          title="$(APPIMAGE_EXTRACT_AND_RUN=1 ./anoa-${{ matrix.arch }}.AppImage \
-                     open example.com --port 9444 | head -1)"
-          echo "AppImage opened: [$title]"
-          pkill -x anoa || true
-
-          # Asserted, not just printed. The first version of this step only
-          # checked --version and reported success while `open` returned
-          # nothing at all — the bundle was shadowing the host's NSS and every
-          # HTTPS load was failing. A smoke test that cannot see that is not
-          # worth running.
-          if [ -z "$title" ]; then
-            echo "::error::AppImage started but could not load a page"
-            exit 1
           fi
+          echo "version=$src" >> "$GITHUB_OUTPUT"
+          echo "anoa $src"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: anoa-linux-${{ matrix.arch }}
-          path: anoa-linux-${{ matrix.arch }}.tar.gz
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: anoa-${{ matrix.arch }}-appimage
-          path: anoa-${{ matrix.arch }}.AppImage
-
-  build-macos:
+  macos:
     name: macOS universal (x86_64 + arm64)
+    needs: version
     runs-on: macos-14
-    timeout-minutes: 180
-
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      # Fail fast on tag pushes when signing secrets are missing — otherwise
-      # the release job would publish an ad-hoc (Gatekeeper-blocked) build to
-      # GitHub Releases and the Homebrew tap. Manual dispatch runs are exempt:
-      # they only produce throwaway artifacts.
       - name: Require signing secrets on tag pushes
         if: startsWith(github.ref, 'refs/tags/')
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           missing=""
-          for var in MACOS_CERT_P12_BASE64 APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+          for var in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             [ -z "${!var:-}" ] && missing="$missing $var"
           done
           if [ -n "$missing" ]; then
             echo "::error::Tag push requires macOS signing secrets, missing:$missing"
-            echo "Refusing to publish an unsigned macOS release. Set the secrets or delete the tag."
             exit 1
           fi
 
-      # aqt's mac desktop Qt is a universal (x86_64 + arm64) build, so a single
-      # job produces one binary that runs natively on Intel and Apple Silicon.
-      # qtserialport: QtWebEngineCore references QtSerialPort (Web Serial API);
-      # without the module present macdeployqt aborts with "Cannot resolve
-      # rpath @rpath/QtSerialPort.framework". The -v2 cache key forces a fresh
-      # Qt install including the new module instead of restoring the old cache.
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: mac
-          target: desktop
-          arch: clang_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine qtserialport
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-macos-clang64-v2
-
-      - name: Configure & Build (universal)
+      - name: Build (universal)
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR \
-            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-            -DANOA_VERSION_OVERRIDE="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}"
-          cmake --build build --parallel
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          cmake --build build --config Release -j 4
 
-      - name: Verify universal binaries
+      - name: Verify both architectures
         run: |
-          lipo -archs build/anoa.app/Contents/MacOS/anoa | grep -q x86_64
-          lipo -archs build/anoa.app/Contents/MacOS/anoa | grep -q arm64
+          lipo -info build/anoa
+          lipo build/anoa -verify_arch x86_64 arm64
 
-      - name: Strip the binary
-        run: |
-          # strip must precede signing — it would otherwise break the signature.
-          strip -x build/anoa.app/Contents/MacOS/anoa || true
-
-      # Import the Developer ID cert (if provided) BEFORE macdeployqt, so
-      # macdeployqt can sign the bundle for notarization in one pass. macdeployqt
-      # understands the Qt framework layout (QtWebEngineCore, the helper app,
-      # install-name rewrites) that hand-rolled codesign loops get wrong.
       - name: Import signing certificate
         id: cert
         env:
@@ -485,7 +93,7 @@ jobs:
           set -euo pipefail
           if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
             echo "identity=" >> "$GITHUB_OUTPUT"
-            echo "::warning::macOS signing secrets not set — building an ad-hoc bundle (Gatekeeper blocks it; the Homebrew cask strips quarantine as a fallback)."
+            echo "::warning::macOS signing secrets not set: ad-hoc signing (Gatekeeper will block a downloaded binary)."
             exit 0
           fi
           KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
@@ -495,328 +103,252 @@ jobs:
           security unlock-keychain -p "$KCPASS" "$KEYCHAIN"
           echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KEYCHAIN" >/dev/null
+          # shellcheck disable=SC2046
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed s/\"//g)
           IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
-          [ -n "$IDENTITY" ] || { echo "No Developer ID Application identity in the provided .p12"; exit 1; }
+          [ -n "$IDENTITY" ] || { echo "::error::No Developer ID Application identity in the provided .p12"; exit 1; }
           echo "Signing as: $IDENTITY"
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy Qt frameworks (+ sign for notarization when signing)
-        run: |
-          set -euo pipefail
-          APP=build/anoa.app
-          IDENTITY="${{ steps.cert.outputs.identity }}"
-          if [ -n "$IDENTITY" ]; then
-            # macdeployqt deploys AND signs the whole bundle correctly for
-            # notarization (hardened runtime + secure timestamp).
-            macdeployqt "$APP" -verbose=2 -always-overwrite \
-              -sign-for-notarization="$IDENTITY"
-          else
-            macdeployqt "$APP" -verbose=2 -always-overwrite
-          fi
-          PLAT="$APP/Contents/PlugIns/platforms"
-          cp "$QT_ROOT_DIR/plugins/platforms/libqoffscreen.dylib" "$PLAT/" 2>/dev/null || true
-          RES="$APP/Contents/Resources"
-          mkdir -p "$RES/qtwebengine_locales"
-          cp -r "$QT_ROOT_DIR/resources/"* "$RES/" 2>/dev/null || true
-          cp -r "$QT_ROOT_DIR/translations/qtwebengine_locales/"* "$RES/qtwebengine_locales/" 2>/dev/null || true
-          # Deployed Qt frameworks can carry a stray empty Versions/Resources
-          # dir — an invalid framework layout. Old codesign and notarization
-          # tolerate it, but Gatekeeper on current macOS rejects the whole app
-          # ("embedded framework contains modified or invalid version"). Purge
-          # before sealing; empty dirs are not part of the code seal.
-          find "$APP/Contents/Frameworks" -type d -path '*/Versions/Resources' -empty -print -delete
-
-          # QtWebEngine points DIR_APP_DICTIONARIES at <exe dir>/qtwebengine_dictionaries
-          # unconditionally at startup, and Chromium logs the override failing
-          # at ERROR level when the directory is absent. Nothing breaks — a
-          # headless browser never spell-checks — but every single start printed
-          # two "Path override failed" lines, once for the app and once for the
-          # helper process, which reads as a broken install to anyone scanning
-          # a log to see whether the browser came up.
-          #
-          # Created before signing so they are inside the seal. Creating them
-          # afterwards would be the Versions/Resources mistake again.
-          mkdir -p "$APP/Contents/MacOS/qtwebengine_dictionaries"
-          HELPER_MACOS="$APP/Contents/Frameworks/QtWebEngineCore.framework/Versions/A/Helpers/QtWebEngineProcess.app/Contents/MacOS"
-          [ -d "$HELPER_MACOS" ] && mkdir -p "$HELPER_MACOS/qtwebengine_dictionaries"
-
-      # Re-sign the leaf executables with JIT entitlements (QtWebEngine's V8
-      # needs them under the hardened runtime), then reseal the enclosing
-      # framework and app. Only runs on the signed path.
-      - name: Apply entitlements & notarize
-        if: ${{ steps.cert.outputs.identity != '' }}
+      - name: Sign & notarize
+        if: steps.cert.outputs.identity != ''
         env:
+          IDENTITY: ${{ steps.cert.outputs.identity }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          APP=build/anoa.app
-          ENT="$GITHUB_WORKSPACE/.github/entitlements/anoa.entitlements"
-          IDENTITY="${{ steps.cert.outputs.identity }}"
-          sign() { codesign --force --timestamp --options runtime --sign "$IDENTITY" "$@"; }
-          HELP="$APP/Contents/Frameworks/QtWebEngineCore.framework/Versions/A/Helpers/QtWebEngineProcess.app"
-          [ -d "$HELP" ] && sign --entitlements "$ENT" "$HELP"
-          # Plugins copied after macdeployqt's signing pass (libqoffscreen) are
-          # unsigned — codesign refuses to seal the app over unsigned nested
-          # code. Force-sign every plugin dylib; re-signing the rest is harmless.
-          find "$APP/Contents/PlugIns" -name '*.dylib' -print0 | while IFS= read -r -d '' dylib; do
-            sign "$dylib"
-          done
-          sign --entitlements "$ENT" "$APP/Contents/MacOS/anoa"
-          # Reseal the framework that contains the re-signed helper, then the app.
-          sign "$APP/Contents/Frameworks/QtWebEngineCore.framework"
-          sign --entitlements "$ENT" "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-
-          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          BIN=build/anoa
+          # WebKit runs pages in its own XPC services, so the host needs no JIT entitlements.
+          codesign --force --timestamp --options runtime --identifier com.porcupine-md.anoa \
+            --sign "$IDENTITY" "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+          codesign -dvv "$BIN" 2>&1 | grep -E 'Identifier|Authority|flags'
+          # A bare executable cannot be stapled; Gatekeeper looks the ticket up online.
+          ditto -c -k --keepParent "$BIN" "$RUNNER_TEMP/notarize.zip"
+          # notarytool exits 0 even when Apple answers "Invalid": read the status.
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --wait
-          xcrun stapler staple "$APP"
-          xcrun stapler validate "$APP"
-
-          # Guard: a stray empty Versions/Resources inside any framework makes
-          # Gatekeeper reject the app on current macOS even though codesign and
-          # notarization both pass. Fail here instead of on users' machines.
-          if find "$APP/Contents/Frameworks" -type d -path '*/Versions/Resources' -empty | grep .; then
-            echo "::error::Invalid framework layout: stray empty Versions/Resources dir(s) above."
+            --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          status="$(plutil -extract status raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+          if [ "$status" != "Accepted" ]; then
+            id="$(plutil -extract id raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null || true)"
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" \
+                --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            fi
+            echo "::error::notarization status: ${status:-unknown}"
             exit 1
           fi
-          spctl --assess --type execute --verbose=2 "$APP"
 
-      - name: Ad-hoc sign (unsigned fallback only)
-        if: ${{ steps.cert.outputs.identity == '' }}
-        run: codesign --force --deep --sign - build/anoa.app
+      - name: Ad-hoc sign (unsigned fallback, manual runs only)
+        if: steps.cert.outputs.identity == ''
+        run: codesign --force --sign - --identifier com.porcupine-md.anoa build/anoa
 
-      - name: Smoke test the bundle
+      - name: Smoke
         run: |
-          ./build/anoa.app/Contents/MacOS/anoa --headless --no-sandbox --port 9333 &
-          BROWSER_PID=$!
-          for i in $(seq 1 60); do
-            curl -sf http://127.0.0.1:9333/json/version && break
+          set -euo pipefail
+          got="$(build/anoa --version)"
+          echo "$got" | tee anoa-macos-universal.version
+          [ "$got" = "anoa $VERSION" ] || { echo "::error::--version says '$got', expected 'anoa $VERSION'"; exit 1; }
+          build/anoa --headless --port 9333 --user-data-dir "$RUNNER_TEMP/smoke" > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 5 http://127.0.0.1:9333/json/version; then ok=1; break; fi
             sleep 1
           done
-          curl -sf http://127.0.0.1:9333/json/version | grep -q Browser
-          # Terminal mode is the same signed binary — exercise the subcommand so
-          # the packaged, notarized artifact is what proves it runs.
-          ./build/anoa.app/Contents/MacOS/anoa terminal --help > /tmp/term-help.txt
-          grep -q -- '--gfx' /tmp/term-help.txt
-          kill $BROWSER_PID
+          kill "$pid" 2>/dev/null || true
+          [ "$ok" = 1 ] || { cat "$RUNNER_TEMP/smoke.log"; exit 1; }
 
       - name: Package
         run: |
           set -euo pipefail
-          APP=build/anoa.app
-
-          # Purge again, here, and verify what is about to be archived.
-          #
-          # The earlier purge and guard both ran and passed — the release log
-          # for v0.4.1 shows `spctl --assess` answering "accepted, source=
-          # Notarized Developer ID" — and the shipped tarball still contained
-          # QtWebEngineCore.framework/Versions/Resources. So the stray directory
-          # comes back after the guard, somewhere between it and this step, and
-          # every earlier check is therefore assurance about a bundle that is no
-          # longer the one being packaged.
-          #
-          # An empty Versions/Resources makes codesign report "embedded
-          # framework contains modified or invalid version", and Gatekeeper on
-          # current macOS does not merely refuse to launch it: it SIGKILLs the
-          # process and deletes the app, which is why v0.4.1 vanished from
-          # /Applications on first run. Removing the directory is safe after
-          # stapling because it is not part of the sealed resources — with it
-          # gone, `codesign --verify --deep --strict` passes on the very same
-          # stapled bundle.
-          find "$APP/Contents/Frameworks" -type d -path '*/Versions/Resources' -empty -print -delete
-
-          # The check that actually matters, on the bytes that actually ship.
-          # spctl alone was not enough: it passed on this release and the
-          # artifact was still broken.
-          codesign --verify --deep --strict --verbose=2 "$APP"
-
-          # And that the dictionaries directory survived. It is empty, which is
-          # exactly the kind of thing a copy or a repack drops silently — and
-          # its absence is only visible as two ERROR lines on every start.
-          test -d "$APP/Contents/MacOS/qtwebengine_dictionaries" \
-            || { echo "::error::qtwebengine_dictionaries missing from the app bundle"; exit 1; }
-
-          tar czf anoa-macos-universal.tar.gz -C build anoa.app
-
-          # And once more against the archive, because packaging is the last
-          # thing that can reintroduce it.
-          rm -rf "$RUNNER_TEMP/pkgcheck" && mkdir -p "$RUNNER_TEMP/pkgcheck"
-          tar xzf anoa-macos-universal.tar.gz -C "$RUNNER_TEMP/pkgcheck"
-          if find "$RUNNER_TEMP/pkgcheck" -type d -path '*/Versions/Resources' | grep .; then
-            echo "::error::The archive contains a stray Versions/Resources — Gatekeeper will delete this app on first run."
-            exit 1
-          fi
-          codesign --verify --deep --strict "$RUNNER_TEMP/pkgcheck/anoa.app"
+          mkdir -p dist
+          cp build/anoa LICENSE README.md dist/
+          # COPYFILE_DISABLE: no AppleDouble ._* files in the archive.
+          COPYFILE_DISABLE=1 tar -czf anoa-macos-universal.tar.gz -C dist anoa LICENSE README.md
+          tar -tzvf anoa-macos-universal.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
           name: anoa-macos-universal
-          path: anoa-macos-universal.tar.gz
+          path: |
+            anoa-macos-universal.tar.gz
+            anoa-macos-universal.version
 
-  build-windows:
-    name: Windows x86_64
-    runs-on: windows-2022
-    timeout-minutes: 180
-
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 = the oldest glibc we claim (2.35): runs on Debian 12 / Ubuntu 22.04 and newer.
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ASSET: anoa-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: windows
-          target: desktop
-          arch: win64_msvc2019_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-windows-msvc2019
-
-      - name: Configure & Build
+      - name: Deps
         run: |
-          cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DANOA_VERSION_OVERRIDE="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}"
-          cmake --build build --config Release
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev zlib1g-dev xvfb
 
-      - name: Deploy Qt DLLs & WebEngine resources
-        shell: pwsh
+      - name: Build
         run: |
-          windeployqt build\Release\anoa.exe --release --no-translations --no-opengl-sw
-          $qtDir = $env:QT_ROOT_DIR
-          # --headless/--version/--help force QT_QPA_PLATFORM=offscreen (src/main.cpp);
-          # windeployqt never ships that plugin (issue #51).
-          Copy-Item -Path "$qtDir\plugins\platforms\qoffscreen.dll" -Destination "build\Release\platforms\" -Force
-          New-Item -ItemType Directory -Path "build\Release\resources" -Force | Out-Null
-          Copy-Item -Path "$qtDir\resources\*" -Destination "build\Release\resources\" -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Path "build\Release\translations\qtwebengine_locales" -Force | Out-Null
-          Copy-Item -Path "$qtDir\translations\qtwebengine_locales\*" -Destination "build\Release\translations\qtwebengine_locales\" -Force -ErrorAction SilentlyContinue
-          Copy-Item -Path "$qtDir\bin\QtWebEngineProcess.exe" -Destination "build\Release\" -Force -ErrorAction SilentlyContinue
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)" --target anoa
 
-      # Terminal mode is compiled out on Windows (see CMakeLists.txt), so the
-      # subcommand must fail cleanly rather than link-fail or crash. The error
-      # path in main.cpp runs before any application object exists, so this
-      # needs no display — only the deployed Qt DLLs.
-      - name: Verify terminal mode is refused
-        shell: pwsh
-        working-directory: build\Release
+      - name: Smoke
+        env:
+          NO_AT_BRIDGE: 1
         run: |
-          # Scratch files go to RUNNER_TEMP: build\Release is packaged wholesale
-          # and must not gain stray artifacts.
-          $outFile = Join-Path $env:RUNNER_TEMP 'term-out.txt'
-          $errFile = Join-Path $env:RUNNER_TEMP 'term-err.txt'
-          $exe = (Resolve-Path .\anoa.exe).Path
-          $p = Start-Process -FilePath $exe -ArgumentList 'terminal' `
-            -NoNewWindow -Wait -PassThru `
-            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-          $text = (Get-Content $errFile -Raw)
-          Write-Host "exit=$($p.ExitCode) stderr=$text"
-          if ($p.ExitCode -eq 0) {
-            throw "anoa terminal must exit non-zero on Windows, got 0"
-          }
-          if ($text -notmatch 'not supported on Windows') {
-            throw "anoa terminal did not print the unsupported-platform error"
-          }
-
-      # Exercises the offscreen path the copy above serves; went missing in
-      # v0.18.0 while every windowed check still passed (issue #51).
-      - name: Verify --version runs headless
-        shell: pwsh
-        working-directory: build\Release
-        run: |
-          $out = & .\anoa.exe --version 2>&1
-          Write-Host "exit=$LASTEXITCODE output=$($out -join ' ')"
-          if ($LASTEXITCODE -ne 0) {
-            throw "anoa --version exited $LASTEXITCODE"
-          }
-          if (($out -join ' ') -notmatch 'anoa') {
-            throw "anoa --version did not print a version line"
-          }
+          set -euo pipefail
+          got="$(build/anoa --version)"
+          echo "$got" | tee "$ASSET.version"
+          [ "$got" = "anoa $VERSION" ] || { echo "::error::--version says '$got', expected 'anoa $VERSION'"; exit 1; }
+          # No DISPLAY: anoa starts its own Xvfb under --headless, as in a container or over SSH.
+          env -u DISPLAY build/anoa --headless --port 9333 --user-data-dir "$RUNNER_TEMP/smoke" > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 5 http://127.0.0.1:9333/json/version; then ok=1; break; fi
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          [ "$ok" = 1 ] || { cat "$RUNNER_TEMP/smoke.log"; exit 1; }
+          echo; ldd build/anoa | grep -E 'webkit|gtk|libz'
+          objdump -T build/anoa | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
 
       - name: Package
-        run: 7z a anoa-windows-x86_64.zip .\build\Release\*
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/anoa LICENSE README.md dist/
+          tar -czf "$ASSET.tar.gz" --owner=0 --group=0 -C dist anoa LICENSE README.md
+          tar -tzvf "$ASSET.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET }}.tar.gz
+            ${{ env.ASSET }}.version
+
+  windows:
+    name: Windows x86_64
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j 4
+
+      - name: Smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          got="$(build/Release/anoa.exe --version | tr -d '\r')"
+          echo "$got" | tee anoa-windows-x86_64.version
+          [ "$got" = "anoa $VERSION" ] || { echo "::error::--version says '$got', expected 'anoa $VERSION'"; exit 1; }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/Release/anoa.exe, LICENSE, README.md dist/
+          Compress-Archive -Path dist/anoa.exe, dist/LICENSE, dist/README.md -DestinationPath anoa-windows-x86_64.zip -Force
+          Get-Item anoa-windows-x86_64.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: anoa-windows-x86_64
-          path: anoa-windows-x86_64.zip
+          path: |
+            anoa-windows-x86_64.zip
+            anoa-windows-x86_64.version
 
-  release:
-    needs: [build-linux, build-macos, build-windows]
-    runs-on: ubuntu-22.04
+  publish:
+    name: Publish
+    needs: [version, macos, linux, windows]
     if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
+      # What every built binary said about itself must be the tag: fail before anything is public.
+      - name: Verify versions
+        run: |
+          set -euo pipefail
+          ls -l artifacts
+          n=0
+          for f in artifacts/*.version; do
+            got="$(tr -d '\r' < "$f")"
+            echo "$(basename "$f" .version): $got"
+            [ "$got" = "anoa ${GITHUB_REF_NAME#v}" ] || { echo "::error::$f says '$got', tag is $GITHUB_REF_NAME"; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" = 4 ] || { echo "::error::expected 4 version files, found $n"; exit 1; }
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          mkdir dist
+          mv artifacts/anoa-macos-universal.tar.gz artifacts/anoa-linux-x86_64.tar.gz \
+             artifacts/anoa-linux-aarch64.tar.gz artifacts/anoa-windows-x86_64.zip dist/
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "anoa $GITHUB_REF_NAME" --generate-notes --verify-tag
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+
+  homebrew:
+    name: Homebrew tap
+    needs: publish
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          merge-multiple: true
-
-      - uses: softprops/action-gh-release@v1
-        with:
-          files: |
-            *.tar.gz
-            *.zip
-            *.AppImage
-          generate_release_notes: true
-
-      # Skips (does not fail the release) when HOMEBREW_TAP_TOKEN is not set —
-      # the GitHub Release above has already published the artifacts. Update
-      # the tap manually or re-run with the secret configured. The token is
-      # checked inside the script because the `secrets` context is not reliably
-      # available in a step-level `if:`.
-      - name: Update Homebrew tap
+          name: release-dist
+          path: dist
+      # Skips (does not fail the release) without HOMEBREW_TAP_TOKEN: the release is already
+      # public. Re-sync later with the "Update Homebrew tap" workflow.
+      - name: Update the cask
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          set -euo pipefail
           if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
-            echo "::warning::HOMEBREW_TAP_TOKEN not set — skipping Homebrew tap update. Release artifacts are published; update the tap manually or re-run after setting the secret."
+            echo "::warning::HOMEBREW_TAP_TOKEN not set: Homebrew tap not updated. Run the 'Update Homebrew tap' workflow once it is."
             exit 0
           fi
-          VERSION="${GITHUB_REF_NAME#v}"
-          MACOS_SHA256=$(sha256sum anoa-macos-universal.tar.gz | awk '{print $1}')
-          LINUX_X86_64_SHA256=$(sha256sum anoa-linux-x86_64.tar.gz | awk '{print $1}')
-          LINUX_AARCH64_SHA256=$(sha256sum anoa-linux-aarch64.tar.gz | awk '{print $1}')
-          git clone --depth=1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/porcupine-md/homebrew-tap.git" /tmp/homebrew-tap
-          cd /tmp/homebrew-tap
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          mkdir -p Casks Formula
-
-          # macOS Cask
-          sed -e "s/{{VERSION}}/${VERSION}/" \
-              -e "s/{{MACOS_SHA256}}/${MACOS_SHA256}/" \
-              "${GITHUB_WORKSPACE}/.github/homebrew/anoa.rb.tpl" > Casks/anoa.rb
-
-          # Linux Formula
-          sed -e "s/{{VERSION}}/${VERSION}/" \
-              -e "s/{{LINUX_X86_64_SHA256}}/${LINUX_X86_64_SHA256}/" \
-              -e "s/{{LINUX_AARCH64_SHA256}}/${LINUX_AARCH64_SHA256}/" \
-              "${GITHUB_WORKSPACE}/.github/homebrew/anoa-linux.rb.tpl" > Formula/anoa-linux.rb
-
-          # Verify the rendered tap before pushing it: one invalid file makes
-          # the whole tap un-tappable for everyone (issue #37).
-          "${GITHUB_WORKSPACE}/scripts/validate_homebrew_templates.sh" .
-
-          # Retire the old names properly rather than leaving two of everything.
-          #
-          # Homebrew reads these maps from a tap root and follows them on
-          # upgrade, so someone who installed `anoa-browser` is carried to
-          # `anoa` instead of being told the cask no longer exists. Deleting the
-          # old files without the maps would strand them: `brew upgrade` reports
-          # "No available formula or cask" and their install just stops getting
-          # updates, silently.
-          printf '{\n  "anoa-browser": "anoa"\n}\n' > cask_renames.json
-          printf '{\n  "anoa-browser-linux": "anoa-linux"\n}\n' > formula_renames.json
-          rm -f Casks/anoa-browser.rb Formula/anoa-browser-linux.rb
-
-          git add -A
-          git commit -m "anoa v${VERSION}"
-          git push
+          scripts/update-homebrew-tap.sh "$GITHUB_REF_NAME" dist/anoa-macos-universal.tar.gz --push

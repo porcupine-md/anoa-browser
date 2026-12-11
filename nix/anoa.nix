@@ -1,8 +1,20 @@
 { lib
 , stdenv
 , cmake
-, qt6
-, nix-gitignore
+, pkg-config
+, zlib
+  # Linux: WebKitGTK 4.1 (libsoup 3) + GTK 3, wrapped so GIO/TLS modules and schemas are found.
+, webkitgtk_4_1
+, gtk3
+, glib-networking
+, gsettings-desktop-schemas
+, wrapGAppsHook3
+, xorg
+  # Top-level `xvfb` in newer nixpkgs, `xorg.xvfb` in older ones.
+, xvfb ? xorg.xvfb
+  # macOS: the system WebKit (WKWebView) and AppKit from the SDK. CMakeLists.txt targets 14.0.
+, apple-sdk_15
+, darwinMinVersionHook
 , version ? "0.0.0-dev"
 }:
 
@@ -10,76 +22,56 @@ stdenv.mkDerivation (finalAttrs: {
   pname = "anoa";
   inherit version;
 
-  # The repository itself, minus what a build does not need. Without the filter
-  # every local build/ directory and node_modules tree becomes part of the
-  # derivation hash, so a rebuild after running the tests would look like a
-  # source change.
-  src = nix-gitignore.gitignoreSource [
-    "build/"
-    "build-*/"
-    "result"
-    "pages/"
-    "docs/"
-    ".github/"
-    "tests/*/node_modules/"
-  ] ../.;
+  # Only what the build reads: a rebuild after running the tests is not a source change.
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [ ../CMakeLists.txt ../src ../third_party ];
+  };
 
-  nativeBuildInputs = [
-    cmake
-    qt6.wrapQtAppsHook
-  ];
+  nativeBuildInputs = [ cmake pkg-config ]
+    ++ lib.optionals stdenv.hostPlatform.isLinux [ wrapGAppsHook3 ];
 
-  buildInputs = [
-    qt6.qtbase
-    qt6.qtwebengine
-    qt6.qtwebsockets
-  ];
+  buildInputs = [ zlib ]
+    ++ lib.optionals stdenv.hostPlatform.isLinux [ webkitgtk_4_1 gtk3 glib-networking gsettings-desktop-schemas ]
+    ++ lib.optionals stdenv.hostPlatform.isDarwin [ apple-sdk_15 (darwinMinVersionHook "14.0") ];
 
-  cmakeFlags = [
-    (lib.cmakeFeature "CMAKE_BUILD_TYPE" "Release")
-    # The tag is the single source of truth for the version everywhere else, so
-    # it is passed in here rather than left to the default in CMakeLists.txt.
-    (lib.cmakeFeature "ANOA_VERSION_OVERRIDE" version)
-    # Qt lives at an absolute path in the store, not in ./lib beside the binary,
-    # so the bundle RPATH would leave nothing findable. See CMakeLists.txt.
-    (lib.cmakeBool "PORTABLE_RPATH" false)
-  ];
+  cmakeFlags = [ (lib.cmakeFeature "CMAKE_BUILD_TYPE" "Release") ];
 
-  # Enough to prove the binary links and starts. Anything that renders a page
-  # belongs outside the build sandbox, where QtWebEngine's zygote can have the
-  # namespaces it wants.
-  #
-  # offscreen because --version still constructs the application object, and a
-  # build has no display to connect to — without it this fails for a reason that
-  # has nothing to do with whether the build worked.
-  doCheck = true;
-  checkPhase = ''
-    runHook preCheck
-    QT_QPA_PLATFORM=offscreen ./${if stdenv.hostPlatform.isDarwin then "anoa.app/Contents/MacOS/anoa" else "anoa"} --version
-    runHook postCheck
+  # CMakeLists.txt has no install rule: the product is one binary.
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 anoa $out/bin/anoa
+    runHook postInstall
   '';
 
-  postInstall = lib.optionalString stdenv.hostPlatform.isDarwin ''
-    mkdir -p $out/bin
-    ln -s $out/anoa.app/Contents/MacOS/anoa $out/bin/anoa
+  # `--headless` with no DISPLAY starts a private Xvfb, found on PATH.
+  preFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
+    gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ xvfb ]})
+  '';
+
+  # The version in the flake must be the one the binary reports (kAppVersion, src/common.hpp).
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    got="$($out/bin/anoa --version)"
+    if [ "$got" != "anoa ${finalAttrs.version}" ]; then
+      echo "anoa --version says '$got', the flake says ${finalAttrs.version}" >&2
+      exit 1
+    fi
+    runHook postInstallCheck
   '';
 
   meta = {
-    description = "A browser you drive from the command line";
+    description = "Browser driven from the command line: CDP, MCP, a live view and an agent CLI on one port";
     longDescription = ''
-      anoa is a real Chromium in one binary, driven from a shell, an HTTP
-      endpoint, or any CDP client. It exposes Chrome-compatible discovery
-      endpoints so Playwright and Puppeteer connect unmodified, a /render/*
-      family for driving it over plain HTTP including a live view you can put in
-      an iframe, and `anoa terminal`, which renders the live page in a terminal
-      over SSH.
+      anoa is a native-webview browser (WebKitGTK on Linux, WKWebView on macOS) in one binary,
+      driven from a shell, an MCP client or any CDP client (Playwright and Puppeteer connect
+      through its CDP emulation), with a live view at /view and `anoa terminal`, which renders
+      the page in a terminal.
     '';
     homepage = "https://github.com/porcupine-md/anoa-browser";
     license = lib.licenses.mit;
     mainProgram = "anoa";
-    # Narrower than Qt's own list on purpose: qtwebengine in nixpkgs is not
-    # built for x86_64-darwin, so an Intel Mac cannot get here. Homebrew ships a
-    # universal build for those.
-    platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
+    platforms = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin" ];
   };
 })

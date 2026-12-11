@@ -1,6 +1,6 @@
 # anoa
 
-> A real browser that takes commands. anoa is Chromium in one binary, driven from a shell, an HTTP endpoint, any CDP client, or over MCP. There is no driver to install alongside it and no headless-versus-real distinction to reason about — `--headless` is a flag on the same executable.
+> A browser that takes commands. anoa is one small binary on the system's own web engine (WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows), driven from a shell, over MCP, or by any Chrome DevTools Protocol client. CDP, MCP and a live viewer are served on one port. Latest release: v2.0.0.
 
 The browser is the session. Every command attaches to a browser that is already
 running and leaves it running, so the page, the cookies and the scroll position
@@ -8,25 +8,35 @@ survive between commands. That is what makes it usable one command at a time, by
 a process that starts and exits, rather than only from inside a long-lived script.
 
 `snapshot` returns refs (`@e1`, `@e2`) that later commands target, and clicks are
-hit-tested — a button underneath a consent banner is reported rather than clicked
+hit-tested: a button underneath a consent banner is reported rather than clicked
 through. Both exist because the caller cannot see the screen.
 
-Platforms: macOS (universal), Linux (x86_64 and aarch64, glibc 2.35+), Windows.
-Also packaged as a Nix flake for x86_64-linux, aarch64-linux and aarch64-darwin
-(`nix run github:porcupine-md/anoa-browser -- --headless --port 9222`); nixpkgs
-has no qtwebengine for x86_64-darwin, so Intel Macs use Homebrew. Flakes are
-still experimental, so a fresh Nix needs `experimental-features = nix-command
-flakes` in ~/.config/nix/nix.conf before any of those commands work.
-`anoa terminal` is POSIX-only. Latest release: v0.19.1.
+Engine: on macOS and Linux the engine is WebKit and anoa emulates CDP on top of
+it (sites see WebKit, not Chrome; no request interception, no iframe/worker
+targets). On Windows WebView2 is Chromium and its own CDP is served behind
+anoa's endpoint. Playwright `connectOverCDP` and Puppeteer `connect` work on all
+three.
+
+Platforms: macOS 14+ (universal), Linux x86_64 and aarch64 (glibc 2.35+; needs
+the system's libwebkit2gtk-4.1-0, and xvfb for --headless without a display),
+Windows 10/11 x86_64 (needs the WebView2 Runtime). `anoa terminal` and `handoff`
+are not available on Windows yet.
 
 ## Start here
 
-- [Install and CLI reference](/docs.html): every install path, every flag the browser takes, every command you can send it
-- [Home](/): what it is, with screenshots of the live view and the terminal viewer
-- [README](https://github.com/porcupine-md/anoa-browser#readme): the same ground plus the HTTP endpoints and CDP details
-- [Releases](https://github.com/porcupine-md/anoa-browser/releases): prebuilt packages for every platform
-- [Building from source](https://github.com/porcupine-md/anoa-browser/blob/master/docs/BUILDING.md): prerequisites, targets, release process
-- [In an E2B sandbox](https://github.com/porcupine-md/anoa-browser/blob/master/docs/E2B.md): run anoa in a cloud microVM — the template, and the MCP, CDP and HTTP URLs each sandbox publishes
+- [Install and CLI reference](/docs.html): every install path, every flag, every command, upgrading from v1
+- [Home](/): what it is, with screenshots of the live viewer
+- [README](https://github.com/porcupine-md/anoa-browser#readme): the same ground in one page
+- [Releases](https://github.com/porcupine-md/anoa-browser/releases): anoa-macos-universal.tar.gz, anoa-linux-x86_64.tar.gz, anoa-linux-aarch64.tar.gz, anoa-windows-x86_64.zip, SHA256SUMS
+- [Building from source](https://github.com/porcupine-md/anoa-browser/blob/master/docs/BUILDING.md): dependencies per OS, tests
+- [CDP details](https://github.com/porcupine-md/anoa-browser/blob/master/docs/CDP.md): what the emulation covers, known limits
+
+## Install
+
+- Script (macOS, Linux): `curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh` (options after `sh -s --`: `--version vX.Y.Z`, `--prefix DIR`, `--uninstall`)
+- Homebrew (macOS 14+): `brew install --cask porcupine-md/tap/anoa`
+- Container: `docker run -p 9222:9222 ghcr.io/porcupine-md/anoa-browser` (starts with `--bind 0.0.0.0 --auth-token auto`; the token is in `docker logs`)
+- Nix: `nix run github:porcupine-md/anoa-browser -- --headless` (flakes must be enabled)
 
 ## The core loop
 
@@ -39,119 +49,88 @@ anoa fill @e3 "user@example.com"
 anoa get text                     # the page's visible text
 anoa wait --selector ".results"
 anoa screenshot page.png
+anoa close                        # stop the browser
 ```
 
-`exec` matters for latency: each ordinary command is a separate process and a
-separate CDP attach, about 130 ms, so twenty commands cost 2.71 s as processes
-against 0.16 s as one batch. It stops at the first failure, naming the line,
-and drives one tab — `--tab` goes on `exec`, not on the lines inside it.
+`exec` runs many commands on one connection (one process instead of one per
+command). It stops at the first failure, naming the line, and drives one tab:
+`--tab` goes on `exec`, not on the lines inside it.
 
-`wait --network-idle` is the wait for a single-page app, where `--load`
-returns at once because the document never reloads. Idle means no fetch/XHR
-outstanding and none finished in the last N ms (500 by default). `wait
---download` waits for downloads; both return immediately when there is
-nothing to wait for.
+`wait --network-idle` is the wait for a single-page app, where `--load` returns
+at once because the document never reloads. Idle means no fetch/XHR outstanding
+and none finished in the last N ms (500 by default).
 
 Add `--json` to any command for machine-readable output. Exit codes: `0` ok,
 `1` command failed, `2` usage, `3` no browser listening.
 
-`anoa skills get commands` prints the full command reference to stdout, and
-`anoa skills get core` prints the workflow — both meant to be read by an agent
-rather than by a person.
+`anoa skills get core` prints the workflow and `anoa skills get commands` the
+full command reference, both meant to be read by an agent. `anoa help <group>`
+prints one group: browser, tabs, navigate, inspect, interact, capture, state,
+debug, view, terminal, agents.
 
 ## Commands
 
-- Navigate: `open`, `back`, `forward`, `reload`, `wait` (`--load`, `--selector`, `--ms`, `--text`, `--url`, `--fn`, `--state hidden`, `--network-idle`, `--network-idle-ms`, `--download`, `--timeout`)
-- Inspect: `snapshot [-i]`, `find role|text|selector [--nth]`, `get text|html|value|attr`, `eval`, `status`
-- Interact: `click`, `fill`, `type`, `upload`, `press`, `scroll`, `mouse move|down|up|wheel`
-- Capture: `screenshot [file]`, `pdf [file]`
-- Batches: `exec [file]` — many commands on one connection; `-` or nothing reads stdin
-- Downloads: `downloads` — state, path and bytes for everything the browser downloaded
-- Tabs: `tab new [url] [--name] [--profile] [--isolated]`, `tab list`, `tab select`, `tab close`
-- State: `cookies`, `storage local|session`, `set viewport|device|geo|offline|headers|media` — an override belongs to the tab, not to the command that applied it, so a later screenshot or eval in its own process sees it; each tab keeps its own, a new tab starts clean, and stopping the browser forgets them
-- Debug: `console`, `errors`, `network` — recorded inside the page, so they cover what happened before the command ran. `network` covers the document, scripts, stylesheets, images and iframes as well as fetch and XHR; the first column is the method where one is known and the kind of load where none is, and a `-` status means the response did not disclose one
-- Agents: `skills list`, `skills get core|commands`, `close`
+- Tabs: `tab new [url] [--name] [--profile] [--isolated]`, `tab list`, `tab select <id>`, `tab close <id>`
+- Navigate: `open`, `back`, `forward`, `reload`, `wait` (`--load`, `--selector`, `--ms`, `--text`, `--url`, `--fn`, `<css> --state hidden`, `--network-idle`, `--network-idle-ms`, `--download`, `--timeout`)
+- Inspect: `snapshot [-i]`, `find role|text|selector [--nth]`, `get text|html|value|attr|title|url`, `eval`, `status`
+- Interact: `click`, `fill`, `type`, `upload`, `press`, `scroll [--up] [--by] [--top] [--bottom]`, `mouse move|down|up|wheel`
+- Capture: `screenshot [file] [--full]`, `pdf [file]`, `downloads`
+- State: `cookies`, `cookies set <name> <value> [--url]`, `cookies clear`, `cookies import <chrome|chromium|edge|brave|firefox|safari> [--from-profile <name|path>] [--domain <d>]`, `storage local|session [<key> | set <k> <v> | remove <k> | clear]`, `set viewport|device|geo|offline|headers|media` (an override belongs to the tab and outlives the command that set it)
+- Debug: `console [--level]`, `errors`, `network [--clear]`: recorded inside the page from the start of each load, last 500 entries
+- View: `view [--open]` prints the live viewer's address; `handoff "<message>" [--timeout <ms>]` asks a person in the viewer (or `anoa terminal`) to do something and returns when they press Done
+- Terminal: `terminal [url]` (aliases `term`, `t`): the live page in the terminal; becomes the browser when nothing listens on the port
+- Agents: `skills list`, `skills get core|commands`, `exec [file|-]`, `mcp`, `close`
 
 ## Options
 
-- Starting a browser: `--port`, `--headless`, `--no-sandbox`, `--width`, `--height`, `--profile`, `--profile-dir`, `--ephemeral`, `--download-dir`, `--extension`, `--auth-token`, `--embed-origin`, `--max-renderers`, `--proxy`, `--proxy-bypass`, `--config`
+- Starting a browser: `--headless`, `-p/--port` (alias `--remote-debugging-port`), `--auth-token <secret|auto>`, `--bind <addr>`, `--quiet`, `--user-data-dir`/`--profile-dir`, `--profile <name>`, `--ephemeral`, `--proxy <url>`, `--proxy-bypass <hosts>`, `--width`, `--height` (default 1280x800), `--download-dir`, `--config <file.json|file.ini>`, `--import <browser>[:<profile>]`, `--remote-allow-origins`, `--embed-origin`; `--no-sandbox` and `--max-renderers` are accepted and ignored; `--extension` is refused (exit 2)
+- Reaching one from a command: `--port`, `--host`, `--token` (or `$ANOA_TOKEN`), `--tab <id|name>`
+- Terminal viewer: `--port`/`--host`/`--token` (v1 names `--term-port`/`--term-host`/`--term-token`), `--auth-token`, `--cdp <url>`, `--gfx auto|halfblock|iterm|kitty`, `--fps`, `--tab`, `--fit`/`--no-fit`, `--headed`
 
-`--proxy` takes `host:port` or `scheme://host:port` (http, https, socks5,
-socks4), with credentials in the URL; `--proxy-bypass` lists hosts that skip
-it. The proxy belongs to the browser and every tab uses it — there is no
-per-tab proxy, because Chromium keeps proxy settings per process and Qt
-exposes none per page. Two proxies means two browsers on two ports.
+`--proxy` takes `host:port` or `http://`, `https://`, `socks5://`, `socks4://`
+URLs with optional `user:pass@`; macOS has no socks4, Windows takes no
+credentials. The proxy applies to the whole browser.
 
-Memory scales with tabs because Chromium runs a renderer process per tab:
-measured, nine tabs cost 1031 MB of renderers against 117 MB for one, while the
-browser process itself moved only 156 to 255 MB. `--max-renderers <n>` caps
-that — 4 processes for 9 tabs was 468 MB — but tabs sharing a process share one
-main thread, so nine tabs computing at once went from 469 ms to 1061 ms. It is
-free when tabs are idle or driven one at a time, expensive when they all work at
-once.
-- Reaching one from a command: `--port`, `--host`, `--token`, `--tab`
-- Terminal viewer: `--term-host`, `--term-port`, `--term-token`, `--cdp`, `--fps`, `--gfx`
+## One port
 
-`--tab` takes an id (`t2`) or a name given at creation (`--name search`), and
-every command accepts it, so parallel work stays in its own tab.
-
-## Ports
-
-One number gives three. `9222` serves discovery (`/json`, `/json/version`,
-`/json/list`) and the `/render/*` endpoints, and is what a client is pointed at.
-`9223` is Chromium's own debugging port, kept internal, and serves the DevTools
-frontend. `9224` is the CDP proxy — the WebSocket a client is handed lands there,
-and it multiplexes sessions and checks the bearer token.
-
-## Driving it over HTTP
-
-No CDP client required. `/render` is a live view you can open in a browser or put
-in an `<iframe>`: it streams a tab over MJPEG and forwards mouse and keyboard
-back. `?tab=<id>` picks which tab a frame drives, `?embed=1` drops the built-in
-chrome.
-
-The rest of the family: `/render/screenshot.png`, `/render/screenshot.ppm`,
-`/render/stream.mjpeg`, `/render/html`, `/render/viewport`, and for input
-`/render/click`, `/render/move`, `/render/mousedown`, `/render/mouseup`,
-`/render/scroll`, `/render/type`, `/render/key`, plus `/render/navigate`,
-`/render/back|forward|reload` and `/render/tab/new|close`.
-
-Two things to know before mapping coordinates: a captured frame is in *device*
-pixels while every input endpoint speaks *logical* pixels, so on a HiDPI display
-they differ by the device pixel ratio — ask `/render/viewport` rather than
-measuring the image. And `dy` on `/render/scroll` is in angle-delta units where
-negative scrolls down, roughly 60 px of page per 120-unit notch.
+`9222` (or `--port`) serves `/json/version`, `/json/list`, `/json/new`,
+`/json/activate/<id>`, `/json/close/<id>`, the CDP WebSockets
+(`/devtools/browser/<id>`, `/devtools/page/<id>`), `/mcp`, `/view` and `/setup`.
+`--auth-token` guards all of them (bearer token or `?token=`). `--bind` beyond
+loopback always requires a token. v1's `/render` redirects to `/view`; the
+`/render/*` REST endpoints and `stream.mjpeg` are gone (410).
 
 ## MCP
 
-`POST /mcp` speaks the Model Context Protocol over Streamable HTTP, for a
-client that cannot run a shell. Every verb is a tool named `browser_*`, with a
-JSON Schema per tool. One JSON-RPC message in, one JSON response out; the
-server pushes nothing, so `GET /mcp` answers 405. A tool that fails returns a
-result carrying `isError` and the command's own message rather than a JSON-RPC
-error, which is reserved for a call that could not be parsed. One call at a
-time: each occupies the connection and a second is refused, not queued.
-`--auth-token` covers it, and an `Origin` outside `--embed-origin` is refused
-with 403 (a request with no Origin is a client, not a page, and is allowed).
+Every command is an MCP tool named `browser_*` with a JSON Schema. stdio:
+`anoa mcp` (attaches to a browser on 9222 or starts a headless one; client
+config `{"command": "anoa", "args": ["mcp"]}`). HTTP: `POST /mcp` on a running
+browser (Streamable HTTP; config `{"url": "http://localhost:9222/mcp"}`). A tool
+that fails returns a result carrying `isError` and the command's own message.
 
-## Security
+Tools: browser_back, browser_click, browser_close, browser_console,
+browser_cookies, browser_cookies_import, browser_downloads, browser_errors,
+browser_eval, browser_exec, browser_fill, browser_find, browser_forward,
+browser_get, browser_handoff, browser_mouse, browser_network, browser_open,
+browser_pdf, browser_press, browser_reload, browser_screenshot, browser_scroll,
+browser_set, browser_skills, browser_snapshot, browser_status, browser_storage,
+browser_tab, browser_type, browser_upload, browser_view, browser_wait.
 
-`--auth-token` is off by default and the `/render/*` endpoints carry no origin
-check of their own, so on a shared or untrusted machine, set a token.
+## Cookie import
 
-Framing the live view is opt-in by origin. It forwards keystrokes as well as
-showing pixels, which means a page that can frame it can watch a logged-in
-session and act inside it; the default is `Content-Security-Policy:
-frame-ancestors 'self'`, and `--embed-origin` widens it.
+`anoa cookies import <browser>` (or `--import <browser>` at launch) copies
+cookies from a browser on the same machine. Firefox: every OS. Chrome, Chromium,
+Edge, Brave: Linux (v10; v11 via the Secret Service and `secret-tool`, not
+KWallet), macOS (one Keychain prompt), Windows (v10 only; Chrome 127+ app-bound
+v20 cookies are refused; close the browser first). Safari: macOS, with Full Disk
+Access for the terminal.
 
-## Compatibility
+## From v1 (0.x)
 
-Playwright and Puppeteer connect unmodified:
-
-```js
-const browser = await chromium.connectOverCDP('http://localhost:9222');
-const browser = await puppeteer.connect({ browserURL: 'http://localhost:9222' });
-```
-
-Also supported: `Page.printToPDF`, named profiles with isolated cookie jars and
-localStorage, and unpacked Chromium extensions (manifest v2).
+v1 bundled Chromium through Qt WebEngine and used three ports (N, N+1, N+2).
+v2 keeps the binary name, port 9222, the agent verbs, all 30 v1 MCP tool names,
+`--config` and the v1 launch flags; CDP clients that dialed N+2 must use N.
+Data lives in a new `v2` directory and v1 profiles are not migrated (import
+cookies instead). Extensions, the AppImage, the Homebrew Linux formula, OBS
+packages and the E2B template are not part of v2; v1 stays on the `v1` branch
+and the v0.19.1 release.
