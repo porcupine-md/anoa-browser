@@ -25,3 +25,8 @@ Worth knowing before that:
   tab. Refs live in the page, so snapshot the tab you are about to act on.
 - MCP clients can use `anoa mcp` (stdio) instead; every command is a tool named `browser_<verb>`.
 - A person at a terminal can watch and drive the same tab with `anoa terminal` (handoffs show there too).
+- To reuse the user's logins, `anoa cookies import <chrome|chromium|edge|brave|firefox|safari>` copies that
+  browser's cookies into the running anoa (`--domain <d>` to limit it); `anoa --import <browser>` does it at launch.
+- anoa v1's launch flags still work: `--profile`, `--profile-dir`, `--ephemeral`, `--proxy`, `--proxy-bypass`,
+  `--width`, `--height`, `--config`. v2 serves CDP, MCP and the viewer on one port (no N+1/N+2), and `/render` is now
+  `/view`.
