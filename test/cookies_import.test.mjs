@@ -46,7 +46,9 @@ const future = Math.floor(Date.now() / 1000) + 86400;
 // ---------------------------------------------------------------- fixtures
 
 function firefoxProfile() {
-  const root = join(home, '.mozilla/firefox'), dir = join(root, 'p1.default-release');
+  // Where each OS keeps Firefox's profiles (under ANOA_IMPORT_ROOT, which stands in for the home directory).
+  const rel = { darwin: 'Library/Application Support/Firefox', win32: 'AppData/Roaming/Mozilla/Firefox' }[process.platform] ?? '.mozilla/firefox';
+  const root = join(home, rel), dir = join(root, 'p1.default-release');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, 'profiles.ini'), '[Install1]\nDefault=p1.default-release\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=p1.default-release\n');
   return firefoxDb(join(dir, 'cookies.sqlite'));
@@ -159,7 +161,9 @@ describe('cookies import', () => {
     assert.match((await anoa('cookies')).out, /ff_httponly=fox2/);
   });
 
-  it('chrome: v10 with the Chrome 130+ hash prefix, --domain, and --json', async () => {
+  // Linux only: macOS keeps the key in the Keychain and Windows wraps it with DPAPI, neither of which a test can
+  // stand in for; import-unit checks those decoders on every OS.
+  it('chrome: v10 with the Chrome 130+ hash prefix, --domain, and --json', { skip: process.platform !== 'linux' && 'the key is in the Keychain / DPAPI' }, async () => {
     await anoa('cookies', 'clear');
     const r = await anoa('cookies', 'import', 'chrome', '--domain', '127.0.0.1', '--json');
     assert.equal(r.code, 0, r.err);
