@@ -16,10 +16,10 @@ RUN cd test && npm ci --ignore-scripts
 COPY CMakeLists.txt ./
 COPY third_party third_party
 COPY src src
-COPY test/terminal_unit.cpp test/
-RUN cmake -S . -B build && cmake --build build -j"$(nproc)" --target anoa terminal-unit
+COPY test/terminal_unit.cpp test/import_unit.cpp test/
+RUN cmake -S . -B build && cmake --build build -j"$(nproc)" --target anoa terminal-unit import-unit
 COPY test/*.mjs test/
 COPY test/mcp test/mcp
 # Headless suites run with no DISPLAY at all (anoa starts its own Xvfb); only the windowed
 # smoke/playwright run needs xvfb-run.
-CMD ["sh", "-c", "./build/terminal-unit && cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && node screencast.mjs && node viewer.mjs && node inspect.mjs && node remote.mjs && node parallel.mjs && node terminal.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'"]
+CMD ["sh", "-c", "./build/terminal-unit && ./build/import-unit && cd test && test -z \"$DISPLAY\" && node transport.mjs && node --test --test-timeout=60000 agent_cli.test.mjs && node --test --test-timeout=60000 v1compat.test.mjs && node --test --test-timeout=60000 cookies_import.test.mjs && node node_modules/vitest/vitest.mjs run && node mcp_stdio.mjs && node phase3.mjs && node sweep.mjs && node screencast.mjs && node viewer.mjs && node inspect.mjs && node remote.mjs && node parallel.mjs && node terminal.mjs && ANOA_HEADLESS=1 node smoke.mjs && ANOA_HEADLESS=1 node playwright.mjs && xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'"]

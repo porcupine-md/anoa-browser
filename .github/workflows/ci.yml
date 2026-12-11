@@ -79,6 +79,12 @@ jobs:
           cmake --build build --target terminal-unit -j 4
           ./build/terminal-unit
 
+      - name: Unit (cookie import)
+        shell: bash
+        run: |
+          cmake --build build --config Release --target import-unit -j 4
+          if [ "$RUNNER_OS" = "Windows" ]; then ./build/Release/import-unit.exe; else ./build/import-unit; fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: anoa-${{ runner.os }}-${{ runner.arch }}
@@ -119,6 +125,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" != "Windows" ]; then node transport.mjs; fi   # --self-test drives the emulation core
           node --test --test-timeout=60000 agent_cli.test.mjs
+          node --test --test-timeout=60000 v1compat.test.mjs
+          node --test --test-timeout=60000 cookies_import.test.mjs
           npx vitest run
           node mcp_stdio.mjs
           node phase3.mjs
@@ -152,6 +160,8 @@ jobs:
           unset DISPLAY
           node transport.mjs
           node --test --test-timeout=60000 agent_cli.test.mjs
+          node --test --test-timeout=60000 v1compat.test.mjs
+          node --test --test-timeout=60000 cookies_import.test.mjs
           npx vitest run
           node mcp_stdio.mjs
           node phase3.mjs
