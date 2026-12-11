@@ -98,7 +98,8 @@ Every command is also an MCP tool named `browser_<verb>`. Two doors to the same 
 
 - **stdio:** `anoa mcp`. It attaches to a browser on `127.0.0.1:9222` (`--port`, `--host`, `--token` to reach
   another) or, when none is listening, starts a headless one for the client and stops it when the client
-  disconnects. Browser options (`--profile`, `--proxy`, …) apply to a browser it starts.
+  disconnects. Browser options (`--profile`, `--proxy`, …) apply to a browser it starts; `--headed` shows its
+  window, and `--attach-only` never starts one (it fails if none is listening).
 - **HTTP:** `POST http://127.0.0.1:9222/mcp` on a running browser (Streamable HTTP; `--auth-token` applies as a
   bearer token).
 
