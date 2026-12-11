@@ -3,7 +3,7 @@
 // Calls on different tabs run side by side and each answers about its own tab; calls on one tab queue rather than
 // being refused; over stdio every reply comes back, matched by id, whatever order they finish in.
 //
-// usage: node parallel.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node parallel.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };

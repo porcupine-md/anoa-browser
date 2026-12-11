@@ -318,10 +318,10 @@ inline std::vector<std::string> bannerLines(const std::string& mode) {
         if (!ip.empty()) host = ip;
     }
     std::string base = "http://" + host + ":" + std::to_string(gBrowser.port), port = std::to_string(gBrowser.port);
-    out.push_back(std::string("anoa-engine ") + kAppVersion + " \xc2\xb7 " + mode + " \xc2\xb7 " + gBrowser.bindAddr + ":" + port);
+    out.push_back(std::string("anoa ") + kAppVersion + " \xc2\xb7 " + mode + " \xc2\xb7 " + gBrowser.bindAddr + ":" + port);
     out.push_back("  view   " + base + "/view" + (t.empty() ? "" : "?token=" + t));
     out.push_back("  mcp    " + base + "/mcp" + (t.empty() ? "" : "        Authorization: Bearer " + t));
-    out.push_back("  cli    " + (t.empty() ? "" : "ANOA_TOKEN=" + t + " ") + "anoa-engine snapshot -i" +
+    out.push_back("  cli    " + (t.empty() ? "" : "ANOA_TOKEN=" + t + " ") + "anoa snapshot -i" +
                   (host == "127.0.0.1" ? "" : " --host " + host) + " --port " + port);
     if (!t.empty()) out.push_back("  token  " + t + (gBrowser.tokenGenerated ? "   (generated: listening beyond this machine needs one)" : ""));
     if (gBrowser.bindAddr == "0.0.0.0") out.push_back("  remote listening on every address of this machine (127.0.0.1 too); the links use " + host);

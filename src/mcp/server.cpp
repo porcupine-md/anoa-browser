@@ -48,7 +48,7 @@ const char* kInstructions =
     "A real browser that outlives these calls. snapshot returns refs like @e2 that later calls target; clicks are hit-tested, "
     "so a button under a banner is reported rather than clicked through. Emulation set with browser_set belongs to the tab and "
     "persists. Before driving a page, read the workflow once: browser_skills with what=core (what=commands is the full "
-    "reference). It is written for the CLI; each `anoa-engine <verb>` in it is the tool browser_<verb> here.";
+    "reference). It is written for the CLI; each `anoa <verb>` in it is the tool browser_<verb> here.";
 
 }  // namespace
 
@@ -74,7 +74,7 @@ json McpServer::dispatch(const json& req, bool* isNotification) {
     if (method == "initialize")
         return resultReply(id, {{"protocolVersion", protocolVersion()},
                                 {"capabilities", {{"tools", json::object()}, {"resources", json::object()}, {"prompts", json::object()}}},
-                                {"serverInfo", {{"name", "anoa-engine"}, {"version", kAppVersion}}},
+                                {"serverInfo", {{"name", "anoa"}, {"version", kAppVersion}}},
                                 {"instructions", kInstructions}});
     if (method == "ping") return resultReply(id, json::object());
     if (startsWith(method, "notifications/")) { *isNotification = true; return json::object(); }
@@ -252,7 +252,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
         si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
         PROCESS_INFORMATION pi{};
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            fprintf(stderr, "anoa-engine mcp: cannot start a browser\n");
+            fprintf(stderr, "anoa mcp: cannot start a browser\n");
             return 1;
         }
         AssignProcessToJobObject(job, pi.hProcess);
@@ -263,7 +263,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
             up = probe.connect(host, port, token, &why);
             if (!up) Sleep(100);
         }
-        if (!up) { fprintf(stderr, "anoa-engine mcp: the browser did not come up\n"); return 1; }
+        if (!up) { fprintf(stderr, "anoa mcp: the browser did not come up\n"); return 1; }
         McpServer server([host, port, token](std::string* why) -> std::unique_ptr<AgentTransport> {
             auto t = std::make_unique<WebSocketTransport>();
             if (!t->connect(host, port, token, why)) return nullptr;

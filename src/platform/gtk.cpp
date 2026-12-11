@@ -631,7 +631,7 @@ static std::string findInPath(const char* name) {
 static void startPrivateXvfb() {
     std::string xvfb = findInPath("Xvfb");
     if (xvfb.empty()) {
-        fprintf(stderr, "anoa-engine: --headless on Linux needs a display or Xvfb (sudo apt install xvfb)\n");
+        fprintf(stderr, "anoa: --headless on Linux needs a display or Xvfb (sudo apt install xvfb)\n");
         exit(1);
     }
     int n = 99;
@@ -648,7 +648,7 @@ static void startPrivateXvfb() {
     }
     std::string sock = "/tmp/.X11-unix/X" + std::to_string(n);
     for (int i = 0; i < 100 && stat(sock.c_str(), &st) != 0; i++) {
-        if (waitpid(gXvfb, nullptr, WNOHANG) == gXvfb) { fprintf(stderr, "anoa-engine: Xvfb exited\n"); exit(1); }
+        if (waitpid(gXvfb, nullptr, WNOHANG) == gXvfb) { fprintf(stderr, "anoa: Xvfb exited\n"); exit(1); }
         usleep(50000);
     }
     setenv("DISPLAY", display.c_str(), 1);
@@ -661,7 +661,7 @@ namespace platform {
 void init() {
     if (gBrowser.headless && !getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) startPrivateXvfb();
     if (!gtk_init_check(nullptr, nullptr)) {
-        fprintf(stderr, "anoa-engine: cannot open a display — set DISPLAY, or start with --headless\n");
+        fprintf(stderr, "anoa: cannot open a display — set DISPLAY, or start with --headless\n");
         exit(1);
     }
 }
@@ -703,9 +703,9 @@ void* createStore(bool persistent, const std::string& profileDir) {
     WebKitWebsiteDataManager* mgr;
     if (!persistent) mgr = webkit_website_data_manager_new_ephemeral();
     else {
-        std::string base = std::string(g_get_user_data_dir()) + "/anoa-engine";
+        std::string base = std::string(g_get_user_data_dir()) + "/anoa/v2";
         std::string dir = startsWith(profileDir, "profile:") ? base + "/profiles/" + profileDir.substr(8) : !profileDir.empty() ? profileDir : base;
-        std::string cache = !profileDir.empty() ? profileDir + "/cache" : std::string(g_get_user_cache_dir()) + "/anoa-engine";
+        std::string cache = !profileDir.empty() ? profileDir + "/cache" : std::string(g_get_user_cache_dir()) + "/anoa/v2";
         mgr = webkit_website_data_manager_new("base-data-directory", dir.c_str(), "base-cache-directory", cache.c_str(), nullptr);
     }
     WebKitWebContext* c = webkit_web_context_new_with_website_data_manager(mgr);

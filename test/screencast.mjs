@@ -5,7 +5,7 @@
 // sends nothing; a DOM change, a click or a scroll brings a frame at once with the right metadata; two clients
 // both get frames; a navigation does not end the stream; stopScreencast does.
 //
-// usage: node screencast.mjs   (ANOA_BIN overrides ../build/anoa-engine; ANOA_HEADLESS=0 runs windowed)
+// usage: node screencast.mjs   (ANOA_BIN overrides ../build/anoa; ANOA_HEADLESS=0 runs windowed)
 import { spawn } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const HEADLESS = process.env.ANOA_HEADLESS !== '0';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine terminal`: the viewer and the command that starts it (see viewer.hpp,
+// `anoa terminal`: the viewer and the command that starts it (see viewer.hpp,
 // docs/plans/2026-12-10-1158-terminal-viewer.md).
 //
 // The viewer is a plain CDP client of one tab: Page.startScreencast frames are drawn in the terminal (half
@@ -668,11 +668,11 @@ int Viewer::run() {
     term::cellSize(cellW_, cellH_);
     std::string why;
     if (!open(&why)) {
-        fprintf(stderr, "anoa-engine terminal: %s\n", why.c_str());
+        fprintf(stderr, "anoa terminal: %s\n", why.c_str());
         return why.find("token") != std::string::npos || why.find("listening") != std::string::npos ? kNoBrowser : kFailed;
     }
     // The tab is attached and casting; from here the terminal belongs to the viewer.
-    if (!term::enterRaw()) { fprintf(stderr, "anoa-engine terminal: cannot put the terminal in raw mode\n"); return kFailed; }
+    if (!term::enterRaw()) { fprintf(stderr, "anoa terminal: cannot put the terminal in raw mode\n"); return kFailed; }
     term::installSignals();
     logLine("start mode=%s gfx=%s cols=%d rows=%d", opt_.hosting ? "hosting" : opt_.cdpUrl.empty() ? "attached" : "cdp", term::gfxName(gfx_), cols_, rows_);
     term::writeAll("\x1b[2J");
@@ -771,7 +771,7 @@ int Viewer::run() {
     if (gfx_ == term::Gfx::Kitty) term::writeAll(kittyClear());
     term::restore();
     in_.reset();
-    if (rc) fprintf(stderr, "anoa-engine terminal: lost the browser at %s\n",
+    if (rc) fprintf(stderr, "anoa terminal: lost the browser at %s\n",
                     opt_.cdpUrl.empty() ? (opt_.host + ":" + std::to_string(opt_.port)).c_str() : opt_.cdpUrl.c_str());
     return rc;
 }
@@ -864,7 +864,7 @@ bool resolveCdp(const std::string& cdp, const std::string& token, Url& ws, std::
 }
 
 int usage(const std::string& m) {
-    fprintf(stderr, "anoa-engine terminal: %s — try: anoa-engine help terminal\n", m.c_str());
+    fprintf(stderr, "anoa terminal: %s — try: anoa help terminal\n", m.c_str());
     return kUsage;
 }
 
@@ -920,13 +920,13 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
         else return usage("one url at most (got '" + url + "' and '" + a + "')");
     }
     // Nothing to drive and nothing to paint: refuse before starting anything.
-    if (!term::isTty()) { fprintf(stderr, "anoa-engine terminal: stdin/stdout must be a terminal\n"); return kFailed; }
+    if (!term::isTty()) { fprintf(stderr, "anoa terminal: stdin/stdout must be a terminal\n"); return kFailed; }
 
     // --cdp: any endpoint, attach only.
     if (!opt.cdpUrl.empty()) {
         Url ws;
         std::string why;
-        if (!resolveCdp(opt.cdpUrl, opt.token, ws, &why)) { fprintf(stderr, "anoa-engine terminal: %s\n", why.c_str()); return kNoBrowser; }
+        if (!resolveCdp(opt.cdpUrl, opt.token, ws, &why)) { fprintf(stderr, "anoa terminal: %s\n", why.c_str()); return kNoBrowser; }
         opt.fit = fitSet && fit;
         opt.info = {"cdp    " + opt.cdpUrl, "  ws     ws://" + ws.host + ":" + std::to_string(ws.port) + ws.path};
         std::string token = opt.token;
@@ -944,7 +944,7 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
         WebSocketTransport probe;
         bool up = probe.connect(opt.host, opt.port, opt.token, &why, &kind);
         if (up || kind == WebSocketTransport::Error::Unauthorized) {
-            if (!up) { fprintf(stderr, "anoa-engine terminal: %s\n", why.c_str()); return kNoBrowser; }
+            if (!up) { fprintf(stderr, "anoa terminal: %s\n", why.c_str()); return kNoBrowser; }
             if (!url.empty()) {   // start there: navigate the tab about to be shown
                 std::string w;
                 std::string target = chooseTarget(probe, opt.tab, &w);
@@ -955,7 +955,7 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
             std::string base = "http://" + opt.host + ":" + std::to_string(opt.port);
             opt.info = {"attached to " + opt.host + ":" + std::to_string(opt.port) + " (it keeps running when this terminal quits)",
                         "  view   " + base + "/view" + (opt.token.empty() ? "" : "?token=" + opt.token),
-                        "  cli    " + (opt.token.empty() ? "" : "ANOA_TOKEN=" + opt.token + " ") + "anoa-engine snapshot -i" +
+                        "  cli    " + (opt.token.empty() ? "" : "ANOA_TOKEN=" + opt.token + " ") + "anoa snapshot -i" +
                             (opt.host == "127.0.0.1" ? "" : " --host " + opt.host) + " --port " + std::to_string(opt.port)};
             std::string host = opt.host, token = opt.token;
             int port = opt.port;
@@ -966,11 +966,11 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
             });
         }
         if (kind == WebSocketTransport::Error::Protocol) {
-            fprintf(stderr, "anoa-engine terminal: %s:%d answers, but not as anoa-engine (%s)\n", opt.host.c_str(), opt.port, why.c_str());
+            fprintf(stderr, "anoa terminal: %s:%d answers, but not as anoa (%s)\n", opt.host.c_str(), opt.port, why.c_str());
             return kFailed;
         }
         if (!isLoopback(opt.host)) {
-            fprintf(stderr, "anoa-engine terminal: no browser at %s:%d\n", opt.host.c_str(), opt.port);
+            fprintf(stderr, "anoa terminal: no browser at %s:%d\n", opt.host.c_str(), opt.port);
             return kNoBrowser;
         }
     }
@@ -999,7 +999,7 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     int bound = startServer(opt.port);
     if (bound < 0) {
-        realPrint("anoa-engine terminal: cannot listen on " + bind + ":" + std::to_string(opt.port) + "\n");
+        realPrint("anoa terminal: cannot listen on " + bind + ":" + std::to_string(opt.port) + "\n");
         return kFailed;
     }
     gBrowser.port = opt.port = bound;
@@ -1013,7 +1013,7 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
             int rc = runViewer(opt, [](std::string*) -> std::unique_ptr<AgentTransport> { return std::make_unique<InProcessTransport>(); });
             // The terminal is back: say what was running, then the browser goes with the viewer.
             dup2(realErr, STDERR_FILENO);
-            std::string out = "anoa-engine terminal: stopped the browser that served:\n";
+            std::string out = "anoa terminal: stopped the browser that served:\n";
             for (auto& l : opt.info) out += l + "\n";
             realPrint(out);
             std::_Exit(rc);

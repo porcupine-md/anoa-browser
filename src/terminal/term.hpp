@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine terminal`: process-wide terminal state — raw mode, the alt screen, mouse reporting, signals,
+// `anoa terminal`: process-wide terminal state — raw mode, the alt screen, mouse reporting, signals,
 // sizes, and which image protocol the terminal speaks. POSIX only (termios, TIOCGWINSZ, SIGWINCH).
 // Ported from anoa-browser src/terminal/terminal_ui.cpp (namespace term), without Qt.
 #pragma once

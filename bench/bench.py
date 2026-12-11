@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 """
-anoa-engine vs Playwright vs browser-use: cold start, snapshot latency, agent task speed, memory.
+anoa vs Playwright vs browser-use: cold start, snapshot latency, agent task speed, memory.
 
-All three run headless on the same machine against the same pages. anoa-engine is driven the way an agent drives
+All three run headless on the same machine against the same pages. anoa is driven the way an agent drives
 it — through its CLI (one process per command) and through `exec` (one connection for a batch). Playwright and
 browser-use are driven through their own Python APIs inside one long-lived interpreter, which is the most
 favourable setting for them (no per-command process cost).
 
-usage: python bench.py --anoa /path/to/anoa-engine [--out results.json] [--quick]
+usage: python bench.py --anoa /path/to/anoa [--out results.json] [--quick]
 """
 import argparse, asyncio, http.server, json, os, platform, shutil, statistics, subprocess, sys, tempfile, threading, time
 import psutil
@@ -96,16 +96,16 @@ def install_sizes(anoa):
     shells = [d for d in os.listdir(cache) if d.startswith("chromium_headless_shell")] if os.path.isdir(cache) else []
     full = [d for d in os.listdir(cache) if d.startswith("chromium-")] if os.path.isdir(cache) else []
     return {
-        "anoa-engine": round(os.path.getsize(anoa) / 2**20, 1),
+        "anoa": round(os.path.getsize(anoa) / 2**20, 1),
         "Playwright": round(du_mb(os.path.dirname(playwright.__file__)) + sum(du_mb(os.path.join(cache, d)) for d in shells), 1),
         "browser-use": round(du_mb(os.path.dirname(browser_use.__file__)) + sum(du_mb(os.path.join(cache, d)) for d in full), 1),
     }
 
 
-# ----------------------------------------------------------------------------- anoa-engine
+# ----------------------------------------------------------------------------- anoa
 
 class Anoa:
-    name = "anoa-engine"
+    name = "anoa"
 
     def __init__(self, binary):
         self.bin = binary
@@ -114,7 +114,7 @@ class Anoa:
     def cli(self, *args, inp=None):
         r = subprocess.run([self.bin, *args, "--port", str(self.port)], capture_output=True, text=True, input=inp, timeout=60)
         if r.returncode != 0:
-            raise RuntimeError(f"anoa-engine {' '.join(args)}: {r.stderr.strip()}")
+            raise RuntimeError(f"anoa {' '.join(args)}: {r.stderr.strip()}")
         return r.stdout
 
     def start(self):

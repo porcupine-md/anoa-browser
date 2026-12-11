@@ -1,11 +1,11 @@
-// Per-command latency of the four ways an agent reaches anoa-engine, against one browser and one page:
+// Per-command latency of the four ways an agent reaches anoa, against one browser and one page:
 //   cli    a process per command (what a shell agent does)
-//   exec   many commands on one connection (`anoa-engine exec -`), reported per command
-//   stdio  MCP over stdio (`anoa-engine mcp`, as Claude Code / Codex / Cursor spawn it)
+//   exec   many commands on one connection (`anoa exec -`), reported per command
+//   stdio  MCP over stdio (`anoa mcp`, as Claude Code / Codex / Cursor spawn it)
 //   http   MCP over HTTP (POST /mcp on the browser's port)
 // Each command alternates the four, N times after a warm-up, and reports median / p95 in ms.
 //
-//   node cli_vs_mcp.mjs [--n 30] [--out results.json]      (ANOA_BIN overrides ../build/anoa-engine)
+//   node cli_vs_mcp.mjs [--n 30] [--out results.json]      (ANOA_BIN overrides ../build/anoa)
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const arg = (k, d) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : d);
 const N = +arg('--n', 30), OUT = arg('--out', null);
 const now = () => performance.now();

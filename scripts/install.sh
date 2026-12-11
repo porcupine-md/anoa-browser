@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install anoa-engine from a GitHub release into ~/.local/bin (or $PREFIX/bin). No root needed.
-#   curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-engine/main/scripts/install.sh | sh
+# Install anoa from a GitHub release into ~/.local/bin (or $PREFIX/bin). No root needed.
+#   curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh
 #   sh install.sh --version v0.2.0 --prefix /opt/anoa
 # A private repository needs a token: GITHUB_TOKEN=... sh install.sh
 set -eu
 
-REPO="porcupine-md/anoa-engine"
+REPO="porcupine-md/anoa-browser"
 VERSION="latest"
 PREFIX="${HOME}/.local"
 while [ $# -gt 0 ]; do
@@ -17,11 +17,11 @@ while [ $# -gt 0 ]; do
 done
 
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) ASSET="anoa-engine-macos-arm64" ;;
-  Darwin-x86_64) ASSET="anoa-engine-macos-x86_64" ;;
-  Linux-x86_64) ASSET="anoa-engine-linux-x86_64" ;;
-  Linux-aarch64|Linux-arm64) ASSET="anoa-engine-linux-aarch64" ;;
-  *) echo "anoa-engine: no build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+  Darwin-arm64) ASSET="anoa-macos-arm64" ;;
+  Darwin-x86_64) ASSET="anoa-macos-x86_64" ;;
+  Linux-x86_64) ASSET="anoa-linux-x86_64" ;;
+  Linux-aarch64|Linux-arm64) ASSET="anoa-linux-aarch64" ;;
+  *) echo "anoa: no build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 
 if [ "$VERSION" = "latest" ]; then
@@ -38,8 +38,8 @@ else
   curl -fsSL "$URL" -o "$TMP"
 fi
 chmod +x "$TMP"
-mv "$TMP" "${PREFIX}/bin/anoa-engine"
-echo "installed ${PREFIX}/bin/anoa-engine ($("${PREFIX}/bin/anoa-engine" --version))"
+mv "$TMP" "${PREFIX}/bin/anoa"
+echo "installed ${PREFIX}/bin/anoa ($("${PREFIX}/bin/anoa" --version))"
 
 if [ "$(uname -s)" = "Linux" ]; then
   echo "runtime: sudo apt install libwebkit2gtk-4.1-0 xvfb   (xvfb is only needed for --headless without a display)"

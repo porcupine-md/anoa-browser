@@ -1,5 +1,5 @@
 // Phase 0 e2e: agent transports (in-process + WebSocket) and --auth-token.
-// usage: node transport.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node transport.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 
-const bin = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const bin = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const profile = () => `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`;
 
 function launch(args) {

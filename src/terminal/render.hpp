@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine terminal`: what goes to stdout. Every function returns escape sequences and leaves writing to
+// `anoa terminal`: what goes to stdout. Every function returns escape sequences and leaves writing to
 // the caller, so all of it is unit testable. Ported from anoa-browser src/terminal/terminal_ui.cpp.
 #pragma once
 

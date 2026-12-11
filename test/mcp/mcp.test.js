@@ -50,7 +50,7 @@ describe('MCP endpoint', () => {
     });
     expect(status).toBe(200);
     expect(body.result.protocolVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(body.result.serverInfo.name).toBe('anoa-engine');
+    expect(body.result.serverInfo.name).toBe('anoa');
     expect(body.result.serverInfo.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(body.result.capabilities).toHaveProperty('tools');
   });

@@ -4,7 +4,7 @@
 // cross-origin sheet reported as unreadable rather than dropped), the overlay and pick mode, console and
 // network events — and none of those events for a session that did not enable the domain.
 //
-// usage: node inspect.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node inspect.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 // On Windows these domains are Chromium's own; what is anoa's (the in-page overlay element, anoaUnreadableSheets)
 // is checked on the WebKit engines only.
 const WEBKIT = process.platform !== 'win32';

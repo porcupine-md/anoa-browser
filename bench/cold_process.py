@@ -4,7 +4,7 @@ Unlike bench.py's cold_start (which reuses a warm Python interpreter and, for Pl
 running Node driver), this counts everything an agent pays when it shells out for a browser:
 interpreter start, imports, driver, browser launch, first page.
 
-    .venv/bin/python bench/cold_process.py --anoa ./build/anoa-engine --runs 10 --out cold.json
+    .venv/bin/python bench/cold_process.py --anoa ./build/anoa --runs 10 --out cold.json
 """
 import argparse, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
 
@@ -71,7 +71,7 @@ def main():
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--out")
     a = ap.parse_args()
-    tools = {"anoa-engine": lambda: anoa(a.anoa),
+    tools = {"anoa": lambda: anoa(a.anoa),
              "Playwright": lambda: until_ready([sys.executable, "-c", PW]),
              "browser-use": lambda: until_ready([sys.executable, "-c", BU])}
     for f in tools.values():   # warm the OS file cache once so run 1 isn't a disk benchmark

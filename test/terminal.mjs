@@ -1,4 +1,4 @@
-// e2e for `anoa-engine terminal` (docs/plans/2026-12-10-1158-terminal-viewer.md): the viewer in a real pty.
+// e2e for `anoa terminal` (docs/plans/2026-12-10-1158-terminal-viewer.md): the viewer in a real pty.
 //
 // Host mode (nothing on the port: the terminal is the browser, and serves CDP/MCP/view while it is open), attach
 // mode (a browser is already there and outlives the viewer), --cdp; the three renderers; mouse, wheel, keys and
@@ -8,7 +8,7 @@
 // ANOA_TERM_LOG gives one line per drawn frame ("frame WxH fmt") and per forwarded input ("input click X,Y"), so
 // the steps wait for those instead of sleeping; the assertions are on the bytes the terminal really got.
 //
-// usage: node terminal.mjs   (ANOA_BIN overrides ../build/anoa-engine; needs python3 for the pty)
+// usage: node terminal.mjs   (ANOA_BIN overrides ../build/anoa; needs python3 for the pty)
 import { spawn, execFile } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { spawnPty, plain } from './pty.mjs';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };

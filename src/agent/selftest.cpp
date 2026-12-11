@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine --self-test --remote-debugging-port=0`: drives the running browser through both agent
+// `anoa --self-test --remote-debugging-port=0`: drives the running browser through both agent
 // transports (in-process and WebSocket) and exits 0 when every step works. Used by the e2e suite to check
 // the plumbing the CLI and MCP are built on.
 

@@ -15,22 +15,22 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            asset: anoa-engine-macos-arm64
-            bin: build/anoa-engine
+            asset: anoa-macos-arm64
+            bin: build/anoa
             cmake: -DCMAKE_OSX_ARCHITECTURES=arm64
           - os: macos-latest
-            asset: anoa-engine-macos-x86_64
-            bin: build/anoa-engine
+            asset: anoa-macos-x86_64
+            bin: build/anoa
             cmake: -DCMAKE_OSX_ARCHITECTURES=x86_64
           - os: ubuntu-22.04
-            asset: anoa-engine-linux-x86_64
-            bin: build/anoa-engine
+            asset: anoa-linux-x86_64
+            bin: build/anoa
           - os: ubuntu-22.04-arm
-            asset: anoa-engine-linux-aarch64
-            bin: build/anoa-engine
+            asset: anoa-linux-aarch64
+            bin: build/anoa
           - os: windows-latest
-            asset: anoa-engine-windows-x64.exe
-            bin: build/Release/anoa-engine.exe
+            asset: anoa-windows-x64.exe
+            bin: build/Release/anoa.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           BIN="${{ matrix.asset }}"
           # WebKit runs pages in its own XPC services, so the host needs no JIT entitlements.
-          codesign --force --timestamp --options runtime --identifier dev.porcupine.anoa-engine \
+          codesign --force --timestamp --options runtime --identifier com.porcupine-md.anoa \
             --sign "${{ steps.cert.outputs.identity }}" "$BIN"
           codesign --verify --strict --verbose=2 "$BIN"
           # A bare executable cannot be stapled; Gatekeeper looks the ticket up online.

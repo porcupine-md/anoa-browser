@@ -4,7 +4,7 @@
 // independent probe (a separate `eval` process) rather than trusting the command's own report. A
 // command that exits 0 and does nothing fails here.
 //
-// usage: node sweep.mjs   (ANOA_BIN overrides ../build/anoa-engine; SWEEP_ONLY=cli|stdio|http runs one surface)
+// usage: node sweep.mjs   (ANOA_BIN overrides ../build/anoa; SWEEP_ONLY=cli|stdio|http runs one surface)
 import { spawn, spawnSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const bin = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const bin = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const tmp = mkdtempSync(join(tmpdir(), 'anoa-sweep-'));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -148,7 +148,7 @@ const surfaces = {
 // stdio handshake + tool list sanity, once
 {
   const init = await surfaces.stdio.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sweep', version: '1' } });
-  assert.equal(init.result.serverInfo.name, 'anoa-engine');
+  assert.equal(init.result.serverInfo.name, 'anoa');
   surfaces.stdio.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 }
 

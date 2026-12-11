@@ -1,5 +1,5 @@
 {
-  "anoa-engine": {
+  "anoa": {
     "median_ms": 189.1,
     "p95_ms": 209.5,
     "min_ms": 174.8,

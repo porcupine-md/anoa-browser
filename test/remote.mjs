@@ -1,7 +1,7 @@
 // Phase 5 e2e (docs/plans/2026-10-18-2309-remote-view-inspect.md): the startup banner, one token for every door,
 // --bind beyond loopback, and handoff.
 //
-// usage: node remote.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node remote.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };
@@ -41,10 +41,10 @@ try {
     const b = await start([]);
     const l = lines(b.log());
     assert.match(l[0], /^DevTools listening on ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\//);
-    assert.match(b.log(), new RegExp(`anoa-engine \\d+\\.\\d+\\.\\d+ · headless · 127\\.0\\.0\\.1:${b.port}`));
+    assert.match(b.log(), new RegExp(`anoa \\d+\\.\\d+\\.\\d+ · headless · 127\\.0\\.0\\.1:${b.port}`));
     assert.match(b.log(), new RegExp(`view +http://127\\.0\\.0\\.1:${b.port}/view\\n`));
     assert.match(b.log(), new RegExp(`mcp +http://127\\.0\\.0\\.1:${b.port}/mcp\\n`));
-    assert.match(b.log(), new RegExp(`cli +anoa-engine snapshot -i --port ${b.port}`));
+    assert.match(b.log(), new RegExp(`cli +anoa snapshot -i --port ${b.port}`));
     assert.doesNotMatch(b.log(), /token/);
   });
 
@@ -52,7 +52,7 @@ try {
     const b = await start(['--auth-token=b4nner-t0k']);
     assert.match(b.log(), new RegExp(`view +http://127\\.0\\.0\\.1:${b.port}/view\\?token=b4nner-t0k`));
     assert.match(b.log(), /mcp +http:\/\/127\.0\.0\.1:\d+\/mcp +Authorization: Bearer b4nner-t0k/);
-    assert.match(b.log(), /cli +ANOA_TOKEN=b4nner-t0k anoa-engine snapshot -i/);
+    assert.match(b.log(), /cli +ANOA_TOKEN=b4nner-t0k anoa snapshot -i/);
     assert.match(b.log(), /^ {2}token {2}b4nner-t0k$/m);
     for (const path of ['/json/list', '/view']) {
       assert.equal((await get(b.port, path)).status, 401, `${path} without the token`);

@@ -6,7 +6,7 @@
 // In-band control on stdin: "\0R<cols>x<rows>\n" resizes the terminal (the kernel then sends SIGWINCH to the
 // child). Tests never send a NUL byte otherwise.
 //
-//   const t = spawnPty(['/path/anoa-engine', 'terminal'], { cols: 100, rows: 31 });
+//   const t = spawnPty(['/path/anoa', 'terminal'], { cols: 100, rows: 31 });
 //   await t.waitFor(/hosting :\d+/); t.write('\x11'); const code = await t.exited;
 import { spawn } from 'node:child_process';
 

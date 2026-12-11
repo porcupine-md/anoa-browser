@@ -1,11 +1,11 @@
-// anoa-engine vs camofox-browser, on Linux, in one container (see camofox.Dockerfile).
+// anoa vs camofox-browser, on Linux, in one container (see camofox.Dockerfile).
 //
-// Both are driven the way an agent drives them: anoa-engine through its CLI (a process per command) and
+// Both are driven the way an agent drives them: anoa through its CLI (a process per command) and
 // through MCP over HTTP (a request per command, the like-for-like of camofox's REST API); camofox through
 // its REST API. Each metric alternates the two so drift on the machine lands on both.
 //
 //   node camofox_bench.mjs [--quick] [--out results.json]
-//   ANOA_BIN=/src/build/anoa-engine CAMOFOX_DIR=/camofox
+//   ANOA_BIN=/src/build/anoa CAMOFOX_DIR=/camofox
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-const ANOA = process.env.ANOA_BIN ?? '/src/build/anoa-engine';
+const ANOA = process.env.ANOA_BIN ?? '/src/build/anoa';
 const CAMOFOX = process.env.CAMOFOX_DIR ?? '/camofox';
 const QUICK = process.argv.includes('--quick');
 const OUT = process.argv.includes('--out') ? process.argv[process.argv.indexOf('--out') + 1] : null;
@@ -71,7 +71,7 @@ const PROBE = `JSON.stringify({ua: navigator.userAgent, webdriver: navigator.web
   webgl: (() => { try { const g = document.createElement('canvas').getContext('webgl'); const e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'no-ext'; } catch (e) { return 'none'; } })()})`;
 
 class Anoa {
-  name = 'anoa-engine';
+  name = 'anoa';
   async start() {
     this.port = await freePort();
     const t0 = now();
@@ -169,7 +169,7 @@ R.meta = {
   node: process.version,
   install_mb: {
     anoa_binary: +(statSync(ANOA).size / 2 ** 20).toFixed(1),
-    // The system packages anoa-engine links against (GTK/GStreamer, which Firefox needs as well, are left out of both).
+    // The system packages anoa links against (GTK/GStreamer, which Firefox needs as well, are left out of both).
     anoa_webkitgtk_runtime: Math.round(spawnSync('sh', ['-c', "dpkg-query -W -f '${Installed-Size}\\n' libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0"], { encoding: 'utf8' })
       .stdout.trim().split('\n').reduce((a, k) => a + +k, 0) / 1024),
     camofox_node_modules: duMb(join(CAMOFOX, 'node_modules')),

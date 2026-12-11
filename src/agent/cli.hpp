@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// The agent command layer: `anoa-engine open`, `snapshot`, `click @e2`, … Ported from anoa-browser's
+// The agent command layer: `anoa open`, `snapshot`, `click @e2`, … Ported from anoa-browser's
 // agent_cli (same verbs, flags, output and exit codes). Every command attaches to a browser that is
 // already running and leaves it running: the browser is the session, commands are statements against it.
 #pragma once

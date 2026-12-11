@@ -3,7 +3,7 @@
 // How agent commands reach a browser. Commands are written as plain blocking code ("call this CDP
 // method, give me the answer"), and a transport decides where the call goes:
 //
-//   WebSocketTransport  — a CLI process talking to a running anoa-engine over its CDP port.
+//   WebSocketTransport  — a CLI process talking to a running anoa over its CDP port.
 //   InProcessTransport  — code inside the browser process (MCP) talking to the same dispatcher without a
 //                         socket. Must run on a worker thread: it posts to the UI thread and waits.
 //

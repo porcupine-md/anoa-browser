@@ -5,7 +5,7 @@
 //
 // Two doors to the same server:
 //   - Streamable HTTP: POST /mcp on the browser's own port (one JSON-RPC message in, one out; no SSE).
-//   - stdio: `anoa-engine mcp`, newline-delimited JSON-RPC, for agent hosts that spawn a process.
+//   - stdio: `anoa mcp`, newline-delimited JSON-RPC, for agent hosts that spawn a process.
 #pragma once
 
 #include <functional>
@@ -57,6 +57,6 @@ private:
     std::shared_ptr<std::mutex> lockFor(const json& params);
 };
 
-/// `anoa-engine mcp [--port N] [--host H] [--token T]`: MCP over stdio. Attaches to a running browser, or
+/// `anoa mcp [--port N] [--host H] [--token T]`: MCP over stdio. Attaches to a running browser, or
 /// starts a headless one in this process when none is listening.
 int runMcpStdio(std::vector<std::string> args, int argc, char** argv);

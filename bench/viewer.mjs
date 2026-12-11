@@ -5,7 +5,7 @@
 //   latency    a click (that changes the page) -> the first frame after it, on a still page, localhost
 //   cpu        engine CPU (with its WebKit processes) while one client watches a still page, % of one core
 //
-//   node viewer.mjs [--out results.json]      (ANOA_BIN overrides ../build/anoa-engine)
+//   node viewer.mjs [--out results.json]      (ANOA_BIN overrides ../build/anoa)
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir, cpus } from 'node:os';
 import { join } from 'node:path';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const OUT = process.argv.includes('--out') ? process.argv[process.argv.indexOf('--out') + 1] : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -64,7 +64,7 @@ function cpuSeconds() {
     }
     return ticks / 100;
   }
-  // macOS: anoa-engine plus the WebKit XPC processes started after it (lstart), cputime from ps.
+  // macOS: anoa plus the WebKit XPC processes started after it (lstart), cputime from ps.
   const rows = execFileSync('ps', ['-axo', 'pid=,lstart=,time=,comm='], { encoding: 'utf8' }).split('\n');
   let s = 0;
   for (const r of rows) {

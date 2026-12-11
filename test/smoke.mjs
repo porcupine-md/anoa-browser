@@ -1,5 +1,5 @@
-// End-to-end check: drives anoa-engine with Puppeteer over CDP.
-// usage: node smoke.mjs   (expects ../build/anoa-engine (or $ANOA_BIN))
+// End-to-end check: drives anoa with Puppeteer over CDP.
+// usage: node smoke.mjs   (expects ../build/anoa (or $ANOA_BIN))
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 
-const page1 = `<!doctype html><title>Hello anoa-engine</title>
+const page1 = `<!doctype html><title>Hello anoa</title>
 <input id=name><button id=btn onclick="document.querySelector('#out').textContent = 'hi ' + document.querySelector('#name').value">go</button>
 <p id=out></p><a id=next href="/two">next</a>`;
 const server = http.createServer((req, res) => {
@@ -20,7 +20,7 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`, ...(process.env.ANOA_HEADLESS ? ['--headless'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`, ...(process.env.ANOA_HEADLESS ? ['--headless'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
 const ws = await new Promise((resolve, reject) => {
   proc.stderr.on('data', d => { const m = /DevTools listening on (ws:\/\/\S+)/.exec(String(d)); if (m) resolve(m[1]); });
   setTimeout(() => reject(new Error('no DevTools line')), 10000);
@@ -41,7 +41,7 @@ try {
     assert.equal(res?.status(), 200);
   });
   await step('title / evaluate', async () => {
-    assert.equal(await page.title(), 'Hello anoa-engine');
+    assert.equal(await page.title(), 'Hello anoa');
     assert.equal(await page.evaluate(() => 1 + 2), 3);
     assert.equal(await page.evaluate('[1,2,3].length'), 3);
     assert.deepEqual(await page.evaluate(() => ({ a: [1, 'x'], b: null })), { a: [1, 'x'], b: null });
@@ -74,7 +74,7 @@ try {
   });
   await step('goBack', async () => {
     await page.goBack();
-    assert.equal(await page.title(), 'Hello anoa-engine');
+    assert.equal(await page.title(), 'Hello anoa');
   });
   await step('screenshot', async () => {
     const png = await page.screenshot();

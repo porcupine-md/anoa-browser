@@ -342,7 +342,7 @@ void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, 
     t->wv->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([t](ICoreWebView2* v, IUnknown*) -> HRESULT {
         LPWSTR title = nullptr;
         v->get_DocumentTitle(&title);
-        SetWindowTextW(t->hwnd, title && *title ? title : L"anoa-engine");
+        SetWindowTextW(t->hwnd, title && *title ? title : L"anoa");
         CoTaskMemFree(title);
         return S_OK;
     }).Get(), &tok);
@@ -410,7 +410,7 @@ void createTab(NewTab req, std::function<void(std::string)> done) {
     auto* t = new WinTab;
     gTabs.emplace_back(t);
     HINSTANCE inst = GetModuleHandleW(nullptr);
-    t->hwnd = CreateWindowW(L"anoa-engine", L"anoa-engine", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800 + (gBrowser.headless ? 0 : kBar),
+    t->hwnd = CreateWindowW(L"anoa", L"anoa", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800 + (gBrowser.headless ? 0 : kBar),
                             nullptr, nullptr, inst, nullptr);
     SetWindowLongPtrW(t->hwnd, GWLP_USERDATA, (LONG_PTR)t);
     if (!gBrowser.headless) {
@@ -832,9 +832,9 @@ void serve(sock_t fd) {
 
     if (!isLocalHost(host) && gBrowser.authToken.empty()) { respond(*c, 500, "Host header is specified and is not an IP address or localhost.", "text/plain"); return done(); }
     if (path == "/setup") {
-        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa-engine</title><h1>anoa-engine</h1>"
-                         "<p>CLI: <code>anoa-engine open example.com --host " + host + "</code></p>"
-                         "<p>MCP: POST JSON-RPC to <code>/mcp</code>, or run <code>anoa-engine mcp</code>.</p><p>CDP: <code>/json/version</code>.</p>",
+        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa</title><h1>anoa</h1>"
+                         "<p>CLI: <code>anoa open example.com --host " + host + "</code></p>"
+                         "<p>MCP: POST JSON-RPC to <code>/mcp</code>, or run <code>anoa mcp</code>.</p><p>CDP: <code>/json/version</code>.</p>",
                 "text/html; charset=utf-8");
         return done();
     }
@@ -943,7 +943,7 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     if (profile.empty()) {
         wchar_t* local = nullptr;
         SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local);
-        gDataDir = std::wstring(local) + L"\\anoa-engine";
+        gDataDir = std::wstring(local) + L"\\anoa\\v2";
         CoTaskMemFree(local);
     } else {
         gDataDir = widen(profile);
@@ -958,23 +958,23 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"anoa-engine";
+    wc.lpszClassName = L"anoa";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&wc);
     WNDCLASSW mc{};
     mc.lpfnWndProc = msgProc;
     mc.hInstance = inst;
-    mc.lpszClassName = L"anoa-engine-msg";
+    mc.lpszClassName = L"anoa-msg";
     RegisterClassW(&mc);
-    gMsgWnd = CreateWindowW(L"anoa-engine-msg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
+    gMsgWnd = CreateWindowW(L"anoa-msg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
 
     // Clients talk to our port; WebView2's own DevTools endpoint stays on an internal one.
     sock_t listener = kBadSock;
     if (gPort >= 0) {
         int bound = 0;
         listener = netListen(gPort, &bound, gBrowser.bindAddr);
-        if (listener == kBadSock) { fprintf(stderr, "anoa-engine: cannot listen on port %d\n", gPort); return 1; }
+        if (listener == kBadSock) { fprintf(stderr, "anoa: cannot listen on port %d\n", gPort); return 1; }
         gPort = gBrowser.port = bound;
     }
     // Port 0: Chromium picks one and writes it to DevToolsActivePort (it does not for an explicit port).
@@ -985,14 +985,14 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     std::string firstUrl = startURL;
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, gDataDir.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([firstUrl, listener](HRESULT, ICoreWebView2Environment* env) -> HRESULT {
-            if (!env) { fprintf(stderr, "anoa-engine: WebView2 Runtime is not available\n"); PostQuitMessage(1); return S_OK; }
+            if (!env) { fprintf(stderr, "anoa: WebView2 Runtime is not available\n"); PostQuitMessage(1); return S_OK; }
             gEnv = env;
             NewTab first;
             first.url = firstUrl;
             createTab(first, [listener](std::string) {
                 if (listener == kBadSock) return;
                 std::thread([listener] {
-                    if (!readActivePort()) { fprintf(stderr, "anoa-engine: WebView2 DevTools endpoint did not come up\n"); return; }
+                    if (!readActivePort()) { fprintf(stderr, "anoa: WebView2 DevTools endpoint did not come up\n"); return; }
                     // Same line Chrome prints; puppeteer.launch() waits for it. Printed once the first page exists.
                     fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gPort, gBrowser.id.c_str());
                     printBanner(gBrowser.headless ? "headless" : "windowed");
@@ -1006,7 +1006,7 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
             });
             return S_OK;
         }).Get());
-    if (FAILED(hr)) { fprintf(stderr, "anoa-engine: WebView2 Runtime is not installed\n"); return 1; }
+    if (FAILED(hr)) { fprintf(stderr, "anoa: WebView2 Runtime is not installed\n"); return 1; }
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {

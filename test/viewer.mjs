@@ -1,10 +1,10 @@
 // Phase 2 e2e (docs/plans/2026-10-18-2309-remote-view-inspect.md): the /view page, used the way a person uses it.
 //
-// Browser A is the one being watched. Browser B (another anoa-engine) opens A's /view, and every input is real
+// Browser A is the one being watched. Browser B (another anoa) opens A's /view, and every input is real
 // input to B's page — a click on B's canvas, keys while it has focus, a wheel over it. The effect is then read
 // straight off A, never off the viewer's own report.
 //
-// usage: node viewer.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node viewer.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };

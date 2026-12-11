@@ -1,10 +1,10 @@
-// Phase 0 bench for `anoa-engine terminal` (docs/plans/2026-12-10-1158-terminal-viewer.md): what each renderer
+// Phase 0 bench for `anoa terminal` (docs/plans/2026-12-10-1158-terminal-viewer.md): what each renderer
 // costs, measured through a real pty. Host mode on a page that changes every animation frame (worst case) and on
 // a still page (idle): frames drawn per second, bytes written to the terminal per frame and per second, and the
 // CPU of the browser process tree (the viewer process and its web content processes).
 //
 // usage: node bench/terminal.mjs [seconds per case, default 6] [out.json]
-//   ANOA_BIN overrides build/anoa-engine. Needs python3 (the pty helper) — see test/pty.mjs.
+//   ANOA_BIN overrides build/anoa. Needs python3 (the pty helper) — see test/pty.mjs.
 import { execFileSync } from 'node:child_process';
 import { createServer as httpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -13,7 +13,7 @@ import { tmpdir, cpus, platform, release } from 'node:os';
 import { join } from 'node:path';
 import { spawnPty } from '../test/pty.mjs';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const SECS = Number(process.argv[2] ?? 6);
 const OUT = process.argv[3];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -75,7 +75,7 @@ async function run(gfx, cols, rows, page) {
   while (frames().length < 2 && Date.now() < end0) await sleep(50);
   if (frames().length < 2) { t.kill(); throw new Error(`${gfx}: no frames; tail ${JSON.stringify(t.text().slice(-300))}`); }
   await sleep(1500);   // past the page load
-  const root = t.proc.pid;   // python helper → anoa-engine → web processes
+  const root = t.proc.pid;   // python helper → anoa → web processes
   const f0 = frames().length, b0 = t.size(), c0 = tree(root), w0 = Date.now();
   await sleep(SECS * 1000);
   const f1 = frames(), b1 = t.size(), c1 = tree(root), secs = (Date.now() - w0) / 1000;

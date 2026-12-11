@@ -144,10 +144,10 @@ void serve(int fd) {
 
     // /setup: how to connect, for someone holding only the address. Public, and carries no secret.
     if (path == "/setup") {
-        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa-engine</title><style>body{font:15px/1.5 system-ui;max-width:42em;margin:2em auto;padding:0 1em}code,pre{background:#f3f3f3;border-radius:4px;padding:.1em .3em}</style>"
-                         "<h1>anoa-engine</h1><p>A browser driven over the Chrome DevTools Protocol, a CLI and MCP.</p>"
-                         "<h2>CLI</h2><pre>anoa-engine open example.com --host " + host + " --token &lt;token&gt;\nanoa-engine snapshot -i\nanoa-engine click @e2</pre>"
-                         "<h2>MCP</h2><p>POST JSON-RPC to <code>/mcp</code> on this address (Streamable HTTP), or run <code>anoa-engine mcp</code> for stdio.</p>"
+        respond(*c, 200, "<!doctype html><meta charset=utf-8><title>anoa</title><style>body{font:15px/1.5 system-ui;max-width:42em;margin:2em auto;padding:0 1em}code,pre{background:#f3f3f3;border-radius:4px;padding:.1em .3em}</style>"
+                         "<h1>anoa</h1><p>A browser driven over the Chrome DevTools Protocol, a CLI and MCP.</p>"
+                         "<h2>CLI</h2><pre>anoa open example.com --host " + host + " --token &lt;token&gt;\nanoa snapshot -i\nanoa click @e2</pre>"
+                         "<h2>MCP</h2><p>POST JSON-RPC to <code>/mcp</code> on this address (Streamable HTTP), or run <code>anoa mcp</code> for stdio.</p>"
                          "<h2>CDP</h2><p><code>/json/version</code> lists the WebSocket endpoint for Puppeteer, Playwright and other clients.</p>"
                          "<p>When the browser was started with <code>--auth-token</code>, send <code>Authorization: Bearer &lt;token&gt;</code> or <code>?token=</code>; the token is in the browser's log.</p>",
                 "text/html; charset=utf-8");

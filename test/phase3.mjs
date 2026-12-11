@@ -1,5 +1,5 @@
 // Phase 3 e2e: downloads, full-page screenshots, geolocation, extra headers, isolated tabs.
-// usage: node phase3.mjs   (ANOA_BIN overrides ../build/anoa-engine; ANOA_HEADLESS=0 to watch it)
+// usage: node phase3.mjs   (ANOA_BIN overrides ../build/anoa; ANOA_HEADLESS=0 to watch it)
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 
-const bin = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const bin = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };
 const pngSize = buf => ({ w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) });

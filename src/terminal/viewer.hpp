@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine terminal`: the viewer — a CDP client that draws a tab's screencast in the terminal and sends
+// `anoa terminal`: the viewer — a CDP client that draws a tab's screencast in the terminal and sends
 // the terminal's input back — and the command that starts it: attach to a browser on the port, or (nothing
 // listening, macOS/Linux) become a headless browser that serves CDP/MCP/view on that port for as long as the
 // terminal is open.
@@ -34,7 +34,7 @@ using TransportFactory = std::function<std::unique_ptr<AgentTransport>(std::stri
 /// Owns the terminal: enters raw mode on start, restores it on every way out.
 int runViewer(const ViewerOptions& opt, TransportFactory connect);
 
-/// `anoa-engine terminal|term|t …` — argv after the verb. `argc/argv` are the whole command line (for the
+/// `anoa terminal|term|t …` — argv after the verb. `argc/argv` are the whole command line (for the
 /// flags a hosted browser takes: --user-data-dir, --download-dir). Returns the exit code (2 usage, 3 no
 /// browser in attach-only modes, 1 failure).
 int runTerminalCommand(std::vector<std::string> args, int argc, char** argv);

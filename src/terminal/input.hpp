@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// `anoa-engine terminal`: bytes from the terminal → viewer events. Handles split escape sequences across
+// `anoa terminal`: bytes from the terminal → viewer events. Handles split escape sequences across
 // reads, SGR mouse reports, paste bursts (one Text event per burst), the viewer's own shortcuts, and the
 // address prompt (while open it owns the keyboard: nothing reaches the page). Pure logic, unit tested.
 // Ported from anoa-browser src/terminal/terminal_ui.cpp (processInput / feedUrlPrompt).

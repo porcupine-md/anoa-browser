@@ -4,7 +4,7 @@
 // and on an animated one, and how often two back-to-back frames come out byte-identical (if a still page
 // encodes to the same bytes every time, change detection is a hash compare).
 //
-//   node capture.mjs [--n 30] [--out results.json]      (ANOA_BIN overrides ../build/anoa-engine)
+//   node capture.mjs [--n 30] [--out results.json]      (ANOA_BIN overrides ../build/anoa)
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as httpServer } from 'node:http';
@@ -13,7 +13,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const BIN = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const arg = (k, d) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : d);
 const N = +arg('--n', 30), OUT = arg('--out', null);
 const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// Unit tests for the pure parts of `anoa-engine terminal`: the input parser, the renderers, the PNG decoder
+// Unit tests for the pure parts of `anoa terminal`: the input parser, the renderers, the PNG decoder
 // and the cell map. Cases ported from anoa-browser tests/unit/test_terminal_ui.cpp where they apply.
 //
 //   cmake --build build --target terminal-unit && ./build/terminal-unit

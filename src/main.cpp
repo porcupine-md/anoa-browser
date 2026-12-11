@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// anoa-engine — a minimal native-webview browser that speaks the Chrome DevTools Protocol.
+// anoa — a minimal native-webview browser that speaks the Chrome DevTools Protocol.
 
 #include <csignal>
 #ifdef _WIN32
@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     _setmode(_fileno(stderr), _O_BINARY);
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
-    // Agent commands (`anoa-engine open …`, `anoa-engine --tab t2 get text`) run and exit without
+    // Agent commands (`anoa open …`, `anoa --tab t2 get text`) run and exit without
     // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
     {
         static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind"};
@@ -45,13 +45,13 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             if (verbAt < 0 && valued.count(a) && i + 1 < argc) { rest.push_back(a); rest.push_back(argv[++i]); continue; }
-            // `anoa-engine terminal` (also `term`, `t`): watch and drive the browser in this terminal.
+            // `anoa terminal` (also `term`, `t`): watch and drive the browser in this terminal.
             if (verbAt < 0 && (a == "terminal" || a == "term" || a == "t")) {
                 std::vector<std::string> targs = rest;
                 targs.insert(targs.end(), argv + i + 1, argv + argc);
 #ifdef _WIN32
                 (void)targs;
-                fprintf(stderr, "anoa-engine terminal: not supported on Windows yet\n");
+                fprintf(stderr, "anoa terminal: not supported on Windows yet\n");
                 return 1;
 #else
                 SIGPIPE_IGNORE();
@@ -63,11 +63,11 @@ int main(int argc, char** argv) {
                 // A url starts a browser; any other bare word is a mistyped command, not a search.
                 if (a.find_first_of(".:/") != std::string::npos || a == "localhost") break;
                 if (a == "mcp") break;
-                fprintf(stderr, "anoa-engine: unknown command '%s' — try: anoa-engine help\n", a.c_str());
+                fprintf(stderr, "anoa: unknown command '%s' — try: anoa help\n", a.c_str());
                 return 2;
             }
             if (verbAt < 0 && (a == "--help" || a == "-h")) return runHelp({}, std::cout, std::cerr);
-            if (verbAt < 0 && (a == "--version" || a == "-v")) { printf("anoa-engine %s\n", kAppVersion); return 0; }
+            if (verbAt < 0 && (a == "--version" || a == "-v")) { printf("anoa %s\n", kAppVersion); return 0; }
             rest.push_back(a);
         }
         if (verbAt < 0 && argc > 1 && std::string(argv[1]) == "mcp") {
@@ -106,8 +106,8 @@ int main(int argc, char** argv) {
         else if (startsWith(a, "--download-dir=")) gBrowser.downloadDir = a.substr(15);
         else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
         else if (a == "--help" || a == "-h") {
-            printf("anoa-engine %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
-                   "usage: anoa-engine [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n",
+            printf("anoa %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
+                   "usage: anoa [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n",
                    kAppVersion);
             return 0;
         } else if (!startsWith(a, "-")) startURL = normalizeURL(a);
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
     gBrowser.defaultCtx->store = platform::createStore(true, profile);
     if (gBrowser.port >= 0) {
         int p = startServer(gBrowser.port);
-        if (p < 0) { fprintf(stderr, "anoa-engine: cannot listen on %s:%d\n", gBrowser.bindAddr.c_str(), gBrowser.port); return 1; }
+        if (p < 0) { fprintf(stderr, "anoa: cannot listen on %s:%d\n", gBrowser.bindAddr.c_str(), gBrowser.port); return 1; }
         gBrowser.port = p;
     }
     Tab* first = gBrowser.newTab(startURL);

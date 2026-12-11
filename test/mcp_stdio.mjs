@@ -1,7 +1,7 @@
-// Phase 2 e2e: `anoa-engine mcp` over stdio, as an agent host (Claude Code, Codex, Cursor) runs it.
+// Phase 2 e2e: `anoa mcp` over stdio, as an agent host (Claude Code, Codex, Cursor) runs it.
 //   1. nothing listening -> it starts a headless browser in-process, and shell commands reach the same browser
 //   2. a browser already running -> it attaches to it
-// usage: node mcp_stdio.mjs   (ANOA_BIN overrides ../build/anoa-engine)
+// usage: node mcp_stdio.mjs   (ANOA_BIN overrides ../build/anoa)
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const bin = process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname;
+const bin = process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname;
 const profile = () => `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`;
 const freePort = () => new Promise(r => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };
@@ -57,7 +57,7 @@ await step('stdio mcp starts its own headless browser when none is listening', a
   const m = mcpProcess(['--port', String(port)]);
   try {
     const init = await m.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } });
-    assert.equal(init.result.serverInfo.name, 'anoa-engine');
+    assert.equal(init.result.serverInfo.name, 'anoa');
     m.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await m.request('tools/list');
     assert.ok(list.result.tools.some(t => t.name === 'browser_snapshot'));

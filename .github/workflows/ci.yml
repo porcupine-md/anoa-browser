@@ -12,11 +12,11 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            bin: build/anoa-engine
+            bin: build/anoa
           - os: ubuntu-24.04
-            bin: build/anoa-engine
+            bin: build/anoa
           - os: windows-latest
-            bin: build/Release/anoa-engine.exe
+            bin: build/Release/anoa.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: anoa-engine-${{ runner.os }}-${{ runner.arch }}
+          name: anoa-${{ runner.os }}-${{ runner.arch }}
           path: ${{ matrix.bin }}
 
       - uses: actions/setup-node@v4
@@ -68,7 +68,7 @@ jobs:
           timeout 30 "$ANOA_BIN" open example.com --port 9333; echo "open=$?"
           timeout 30 "$ANOA_BIN" snapshot -i --port 9333; echo "snapshot=$?"
           cat diag.log
-          taskkill //F //IM anoa-engine.exe || true
+          taskkill //F //IM anoa.exe || true
 
       - name: Test (macOS / Windows)
         if: runner.os != 'Linux'
@@ -107,7 +107,7 @@ jobs:
         env:
           ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
           NO_AT_BRIDGE: 1
-        # Headless suites run with no DISPLAY (anoa-engine starts a private Xvfb); only the windowed run uses xvfb-run.
+        # Headless suites run with no DISPLAY (anoa starts a private Xvfb); only the windowed run uses xvfb-run.
         run: |
           unset DISPLAY
           node transport.mjs

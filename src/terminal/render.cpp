@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// Escape sequences for `anoa-engine terminal`, and the PNG decoder half-block rendering needs. Ported from
+// Escape sequences for `anoa terminal`, and the PNG decoder half-block rendering needs. Ported from
 // anoa-browser src/terminal/terminal_ui.cpp (renderHalfblock, renderGfx, renderStatusBar, renderUrlPrompt).
 
 #include "render.hpp"

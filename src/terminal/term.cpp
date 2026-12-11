@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Eka Tresna Irawan <anak10thn@gmail.com>. MIT License.
 //
-// Terminal state for `anoa-engine terminal`. Ported from anoa-browser src/terminal/terminal_ui.cpp (namespace
+// Terminal state for `anoa terminal`. Ported from anoa-browser src/terminal/terminal_ui.cpp (namespace
 // term). Only plain write() on the way out: restore() runs from atexit and after signals, where stdio may be
 // mid-buffer.
 

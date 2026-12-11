@@ -10,7 +10,7 @@
 // Pieces under 16 KB each: MSVC caps a single string literal at 16380 bytes.
 inline const char* kViewHtml[] = {R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>anoa-engine view</title>
+<title>anoa view</title>
 <style>
 :root { --bg:#16171a; --bar:#1f2125; --line:#2e3036; --fg:#e8e8e6; --dim:#9a9ca3; --acc:#4b8df8; --bad:#e5534b; }
 * { box-sizing: border-box; }
@@ -141,7 +141,7 @@ async function refreshTabs() {
   drawTabs();
   const t = targets.find(t => t.id === state.target);
   if (t && document.activeElement !== $('url')) $('url').value = t.url === 'about:blank' ? '' : t.url;
-  if (t) document.title = (t.title || t.url) + ' — anoa-engine view';
+  if (t) document.title = (t.title || t.url) + ' — anoa view';
 }
 function drawTabs() {
   const nav = $('tabs');
@@ -539,8 +539,8 @@ async function fullInspector() {
   $('fullinsp').innerHTML = v.anoaPlatform === 'windows'
     ? `This tab runs in WebView2 (Chromium). Open in Edge or Chrome:<br><code>devtools://devtools/bundled/inspector.html?ws=${esc(ws)}</code>`
     : v.anoaPlatform === 'macos'
-    ? 'On the Mac running anoa-engine: Safari ▸ Settings ▸ Advanced ▸ <i>Show features for web developers</i>, then Develop ▸ (this Mac) ▸ the page. Web Inspector is local to that machine.'
-    : 'Start anoa-engine with <code>WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9333</code> and open http://127.0.0.1:9333 for WebKit\'s Web Inspector. Works with WebKitGTK 2.50 (Ubuntu 22.04); 2.52 (Ubuntu 24.04) hangs at start.';
+    ? 'On the Mac running anoa: Safari ▸ Settings ▸ Advanced ▸ <i>Show features for web developers</i>, then Develop ▸ (this Mac) ▸ the page. Web Inspector is local to that machine.'
+    : 'Start anoa with <code>WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9333</code> and open http://127.0.0.1:9333 for WebKit\'s Web Inspector. Works with WebKitGTK 2.50 (Ubuntu 22.04); 2.52 (Ubuntu 24.04) hangs at start.';
 }
 
 // ---- the agent's @e refs, drawn over the screen
@@ -572,12 +572,12 @@ setInterval(() => { if (refsOn) drawRefs(); }, 1000);
 
 /// What /view answers (401) when the token is missing or wrong: a place to type it, not a blank page.
 inline const char* kViewTokenHtml = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>anoa-engine view</title><style>
+<title>anoa view</title><style>
 html,body{margin:0;height:100%;background:#16171a;color:#e8e8e6;font:14px/1.5 system-ui,-apple-system,sans-serif}
 body{display:flex;align-items:center;justify-content:center}form{width:min(360px,90vw)}h1{font-size:18px;margin:0 0 6px}p{color:#9a9ca3;margin:0 0 14px}
 input,button{font:inherit;height:34px;border-radius:6px;border:1px solid #2e3036;background:#1f2125;color:inherit;padding:0 10px}
 input{width:100%;box-sizing:border-box;margin-bottom:8px}button{background:#4b8df8;border-color:#4b8df8;color:#fff;cursor:pointer;width:100%}
-</style></head><body><form id="f"><h1>anoa-engine</h1>
+</style></head><body><form id="f"><h1>anoa</h1>
 <p>This browser was started with a token. It is in the browser's startup output (the <b>view</b> line has a ready link).</p>
 <input id="t" type="password" autocomplete="off" autofocus placeholder="Token" aria-label="Token"><button>Open the viewer</button></form>
 <script>f.onsubmit = e => { e.preventDefault(); const q = new URLSearchParams(location.search); q.set('token', t.value.trim()); location.href = '/view?' + q; };</script>

@@ -11,7 +11,7 @@ import { chromium } from 'playwright-core';
 const site = createServer((q, r) => { if (q.url === '/api') { r.setHeader('content-type', 'application/json'); return r.end('{"ok":1}'); } r.setHeader('content-type', 'text/html'); r.end('<title>net</title>'); });
 await new Promise(r => site.listen(0, '127.0.0.1', r));
 
-const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa-engine', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`, ...(process.env.ANOA_HEADLESS ? ['--headless'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
+const proc = spawn(process.env.ANOA_BIN ?? new URL('../build/anoa', import.meta.url).pathname, ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'anoa-'))}`, ...(process.env.ANOA_HEADLESS ? ['--headless'] : [])], { stdio: ['ignore', 'ignore', 'pipe'] });
 const port = await new Promise(r => proc.stderr.on('data', d => { const m = /127\.0\.0\.1:(\d+)/.exec(String(d)); if (m) r(m[1]); }));
 let browser;
 try {

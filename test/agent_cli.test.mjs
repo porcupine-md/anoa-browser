@@ -20,8 +20,8 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 
-// Ported from anoa-browser tests/e2e/agent_cli.test.js, pointed at anoa-engine.
-const CANDIDATES = [process.env.ANOA_BIN, resolve(root, 'build/anoa-engine')].filter(Boolean);
+// Ported from anoa-browser tests/e2e/agent_cli.test.js, pointed at anoa.
+const CANDIDATES = [process.env.ANOA_BIN, resolve(root, 'build/anoa')].filter(Boolean);
 const BIN = CANDIDATES.find(existsSync);
 const PORT = Number(process.env.ANOA_E2E_PORT ?? 9455);
 
@@ -224,7 +224,7 @@ describe('Agent CLI (Suite 8)', () => {
     }
     // And it carries the browser flags, so nothing was lost by replacing the
     // parser's output with this.
-    // (--gfx/--term-port belong to anoa-browser's terminal viewer, which anoa-engine does not have.)
+    // (--gfx/--term-port belong to anoa-browser's terminal viewer, which anoa does not have.)
     for (const flag of ['--headless', '--auth-token', '--port', '--user-data-dir']) {
       assert.match(grouped.out, new RegExp(flag.replace(/-/g, '\\-')),
                    `${flag} missing from help`);
@@ -363,7 +363,7 @@ describe('Agent CLI (Suite 8)', () => {
     assert.equal(r.code, 0);
     for (const verb of ['snapshot', 'click', 'find', 'cookies', 'storage',
                         'console', 'network', 'wait', 'screenshot']) {
-      assert.match(r.out, new RegExp(`anoa-engine ${verb}`), `${verb} missing from the reference`);
+      assert.match(r.out, new RegExp(`anoa ${verb}`), `${verb} missing from the reference`);
     }
     assert.match(run(['skills', 'list']).out, /commands/);
   });
@@ -376,7 +376,7 @@ describe('Agent CLI (Suite 8)', () => {
     const r = run(['blahblah']);
     assert.equal(r.code, 2);
     assert.match(r.err, /unknown command 'blahblah'/);
-    assert.match(r.err, /anoa-engine help/);
+    assert.match(r.err, /anoa help/);
     // The real verbs, and the words that are not verbs but are still
     // legitimate first arguments, must not be caught by it.
     assert.equal(anoa('status').code, 0);
@@ -738,7 +738,7 @@ describe('Agent CLI (Suite 8)', () => {
       // Three commands in one process against three processes. The margin is
       // deliberately loose — this asserts that the attach is paid once, not a
       // particular speed on a particular machine.
-      // anoa-engine attaches in a few milliseconds (anoa-browser: ~130 ms), so the timing comparison is
+      // anoa attaches in a few milliseconds (anoa-browser: ~130 ms), so the timing comparison is
       // noise here; the batch only has to be in the same ballpark as running the commands one by one.
       assert.ok(batchMs < separateMs + 1000,
                 `batch ${batchMs}ms was far slower than ${separateMs}ms separate`);

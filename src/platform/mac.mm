@@ -611,7 +611,7 @@ static void buildMenu() {
         item.submenu = m;
         [main addItem:item];
     };
-    menu(@"anoa-engine", @[ @[ @"Hide anoa-engine", @"hide:", @"h" ], @[ @"Quit anoa-engine", @"terminate:", @"q" ] ]);
+    menu(@"anoa", @[ @[ @"Hide anoa", @"hide:", @"h" ], @[ @"Quit anoa", @"terminate:", @"q" ] ]);
     menu(@"File", @[ @[ @"New Window", @"newWindow:", @"n", @1 ], @[ @"Open Location…", @"openLocation:", @"l", @1 ], @[ @"Close Window", @"performClose:", @"w" ] ]);
     menu(@"Edit", @[ @[ @"Undo", @"undo:", @"z" ], @[ @"Redo", @"redo:", @"Z" ], @[ @"Cut", @"cut:", @"x" ], @[ @"Copy", @"copy:", @"c" ],
                      @[ @"Paste", @"paste:", @"v" ], @[ @"Select All", @"selectAll:", @"a" ] ]);
@@ -654,7 +654,7 @@ void busy(bool on) {
     count += on ? 1 : -1;
     if (count == 1 && on && !activity)
         activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
-                                                                reason:@"anoa-engine screencast"];
+                                                                reason:@"anoa screencast"];
     if (count <= 0 && activity) { [NSProcessInfo.processInfo endActivity:activity]; activity = nil; count = 0; }
 }
 

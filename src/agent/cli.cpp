@@ -29,7 +29,7 @@ std::ostream& out() { return *gOut; }
 std::ostream& err() { return *gErr; }
 
 int fail(const std::string& message, int code = kFailed) {
-    err() << "anoa-engine: " << message << "\n";
+    err() << "anoa: " << message << "\n";
     return code;
 }
 
@@ -227,7 +227,7 @@ void printSnapshot(const json& snap) {
 // ---- commands ----
 
 int cmdUpload(Session& s, Args a, bool json_) {
-    if (a.size() < 2) return fail("upload needs a target and a file — try: anoa-engine upload @e2 ./report.pdf", kUsage);
+    if (a.size() < 2) return fail("upload needs a target and a file — try: anoa upload @e2 ./report.pdf", kUsage);
     std::string target = a.front();
     a.erase(a.begin());
     json files = json::array();
@@ -323,7 +323,7 @@ int cmdTab(Session& s, Args a, bool json_) {
     }
 
     if (sub == "close" || sub == "select") {
-        if (a.empty()) return fail("tab " + sub + " needs an id — try: anoa-engine tab " + sub + " t2", kUsage);
+        if (a.empty()) return fail("tab " + sub + " needs an id — try: anoa tab " + sub + " t2", kUsage);
         std::string tabId = a.front();
         if (!isValidTabId(tabId) && !isValidTabName(tabId)) return fail("tab takes an id like t1 or a name, not '" + tabId + "'", kUsage);
         auto listed = s.call("Target.getTargets");
@@ -333,7 +333,7 @@ int cmdTab(Session& s, Args a, bool json_) {
             if (ti.value("type", "") == "page") pages++;
             if (ti.value("anoaTabId", "") == tabId || ti.value("anoaTabName", "") == tabId) targetId = ti.value("targetId", "");
         }
-        if (targetId.empty()) return fail("no tab " + tabId + " — try: anoa-engine tab list");
+        if (targetId.empty()) return fail("no tab " + tabId + " — try: anoa tab list");
         if (sub == "select") {
             auto r = s.call("Target.activateTarget", {{"targetId", targetId}});
             return r.ok ? kOk : fail("could not select " + tabId + ": " + r.error);
@@ -347,7 +347,7 @@ int cmdTab(Session& s, Args a, bool json_) {
 }
 
 int cmdOpen(Session& s, Args a, bool json_) {
-    if (a.empty()) return fail("open needs a url — try: anoa-engine open example.com", kUsage);
+    if (a.empty()) return fail("open needs a url — try: anoa open example.com", kUsage);
     auto r = s.call("Page.navigate", {{"url", withScheme(a.front())}});
     if (!r.ok) return fail("navigate failed: " + r.error);
     if (r.value.contains("errorText")) return fail("navigate failed: " + r.value["errorText"].get<std::string>());
@@ -381,7 +381,7 @@ int mouseClick(Session& s, double x, double y) {
 }
 
 int cmdClick(Session& s, Args a, bool json_) {
-    if (a.empty()) return fail("click needs a ref or selector — try: anoa-engine click @e2", kUsage);
+    if (a.empty()) return fail("click needs a ref or selector — try: anoa click @e2", kUsage);
     std::string e;
     auto v = s.evaluate("__anoa.clickPoint(" + jsString(a.front()) + ")", &e);
     if (v.is_null()) return fail(e.empty() ? "click failed" : e);
@@ -401,7 +401,7 @@ int cmdClick(Session& s, Args a, bool json_) {
 }
 
 int cmdFill(Session& s, Args a, bool json_) {
-    if (a.size() < 2) return fail("fill needs a target and a value — try: anoa-engine fill @e3 \"text\"", kUsage);
+    if (a.size() < 2) return fail("fill needs a target and a value — try: anoa fill @e3 \"text\"", kUsage);
     std::string e;
     auto v = s.evaluate("__anoa.fill(" + jsString(a[0]) + ", " + jsString(a[1]) + ")", &e);
     if (v.is_object() && v.contains("error")) return fail(v.value("error", ""));
@@ -716,7 +716,7 @@ int cmdSet(Session& s, Args a) {
             if (!ua.ok) return fail("user agent failed: " + ua.error);
             return applyViewport(s, d.width, d.height, d.scale, d.mobile);
         }
-        return fail("no device preset '" + a.front() + "' — run `anoa-engine set device` for the list");
+        return fail("no device preset '" + a.front() + "' — run `anoa set device` for the list");
     }
     if (what == "geo") {
         if (a.size() < 2) return fail("set geo needs a latitude and a longitude", kUsage);
@@ -748,7 +748,7 @@ int cmdSet(Session& s, Args a) {
 }
 
 int cmdFind(Session& s, Args a, bool json_) {
-    if (a.size() < 2) return fail("find needs a kind and a value — try: anoa-engine find role button", kUsage);
+    if (a.size() < 2) return fail("find needs a kind and a value — try: anoa find role button", kUsage);
     std::string kind = a[0], needle = a[1];
     a.erase(a.begin(), a.begin() + 2);
     int nth = toInt(takeOption(a, "--nth", "0"));
@@ -814,11 +814,11 @@ int cmdMouse(Session& s, Args a) {
 }
 
 /// Ask a person, through the viewer, to do something in this tab; return once they press Done (exit 0) or the
-/// timeout passes (exit 1). The person needs the viewer's address — `anoa-engine view` — before this blocks.
+/// timeout passes (exit 1). The person needs the viewer's address — `anoa view` — before this blocks.
 int cmdHandoff(Session& s, Args a, bool json_) {
     int budget = toInt(takeOption(a, "--timeout", "300000"), 300000);
     std::string message = join(a, " ");
-    if (message.empty()) return fail("handoff needs a message for the person — try: anoa-engine handoff \"log in, then press Done\"", kUsage);
+    if (message.empty()) return fail("handoff needs a message for the person — try: anoa handoff \"log in, then press Done\"", kUsage);
     auto r = s.call("Anoa.handoff", {{"message", message}});
     if (!r.ok || !r.value.contains("id")) return fail("this browser cannot hand off (" + (r.ok ? std::string("no handoff support") : r.error) + ")");
     int id = r.value.value("id", 0);
@@ -955,7 +955,7 @@ int cmdExec(Session& s, Args a, bool json_) {
         if (verb == "exec") return fail("line " + std::to_string(lineNo) + ": exec cannot nest", kUsage);
         bool lineJson = takeFlag(tokens, "--json") || json_;
         int rc = dispatchVerb(s, verb, tokens, lineJson);
-        if (rc != kOk) { err() << "anoa-engine: batch stopped at line " << lineNo << ": " << raw << "\n"; return rc; }
+        if (rc != kOk) { err() << "anoa: batch stopped at line " << lineNo << ": " << raw << "\n"; return rc; }
     }
     return kOk;
 }
@@ -1033,9 +1033,9 @@ int runAgentCommand(std::vector<std::string> args) {
     std::string why;
     WebSocketTransport::Error kind = WebSocketTransport::Error::None;
     if (!ws->connect(host, port, token, &why, &kind)) {
-        err() << "anoa-engine: " << (kind == WebSocketTransport::Error::Unauthorized ? why : "no browser on " + host + ":" + std::to_string(port) + " (" + why + ")") << "\n";
+        err() << "anoa: " << (kind == WebSocketTransport::Error::Unauthorized ? why : "no browser on " + host + ":" + std::to_string(port) + " (" + why + ")") << "\n";
         if (kind != WebSocketTransport::Error::Unauthorized)
-            err() << "      start one first:  anoa-engine --headless --port " << port << " &\n";
+            err() << "      start one first:  anoa --headless --port " << port << " &\n";
         return kNoBrowser;
     }
     Session s;
@@ -1045,7 +1045,7 @@ int runAgentCommand(std::vector<std::string> args) {
     s.token = token;
     if (!s.attach(tabId)) {
         if (s.tabNotFound) {
-            err() << "anoa-engine: " << s.why << "\n      list them with:  anoa-engine tab list --port " << port << "\n";
+            err() << "anoa: " << s.why << "\n      list them with:  anoa tab list --port " << port << "\n";
             return kNoBrowser;
         }
         return fail("could not attach to " + host + ":" + std::to_string(port) + " (" + s.why + ")", kNoBrowser);
@@ -1084,7 +1084,7 @@ int agentSessionRun(AgentSession* s, const std::string& verb, std::vector<std::s
     int rc;
     if (verb == "skills") rc = runSkills(args, o, e);
     else if (verb == "help") rc = runHelp(args, o, e);
-    else if (!s) rc = (e << "anoa-engine: no browser\n", kNoBrowser);
+    else if (!s) rc = (e << "anoa: no browser\n", kNoBrowser);
     else rc = dispatchVerb(s->session, verb, args, json_);
     gOut = &std::cout;
     gErr = &std::cerr;
