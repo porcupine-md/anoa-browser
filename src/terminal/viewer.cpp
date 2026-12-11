@@ -39,6 +39,7 @@
 #include "../agent/cli.hpp"
 #include "../agent/transport.hpp"
 #include "../browser.hpp"
+#include "../launch.hpp"
 #include "../net.hpp"
 #include "input.hpp"
 #include "render.hpp"
@@ -879,7 +880,7 @@ int runViewer(const ViewerOptions& opt, TransportFactory connect) {
 int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
     ViewerOptions opt;
     opt.token = getenv("ANOA_TOKEN") ? getenv("ANOA_TOKEN") : "";
-    std::string url, authToken, profile, downloadDir, bind = "127.0.0.1";
+    std::string url, authToken, bind = "127.0.0.1";
     bool headed = false, fitSet = false, fit = false;
     auto num = [](const std::string& s, int& out) {
         char* e = nullptr;
@@ -889,13 +890,16 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
         return true;
     };
     for (size_t i = 0; i < args.size(); i++) {
+        if (int r = launchFlag(args, i)) { if (r < 0) return kUsage; continue; }   // for when this command is the browser
         std::string a = args[i], v;
         bool hasEq = false;
         if (startsWith(a, "--") && a.find('=') != std::string::npos) { v = a.substr(a.find('=') + 1); a = a.substr(0, a.find('=')); hasEq = true; }
+        // anoa v1 named the viewed browser --term-host / --term-port / --term-token.
+        if (a == "--term-host" || a == "--term-port" || a == "--term-token") a = "--" + a.substr(7);
         static const std::set<std::string> valued = {"--port", "-p", "--remote-debugging-port", "--host", "--token", "--auth-token", "--cdp",
-                                                     "--fps", "--gfx", "--tab", "--user-data-dir", "--download-dir", "--bind"};
+                                                     "--fps", "--gfx", "--tab", "--bind"};
         if (valued.count(a) && !hasEq) {
-            if (i + 1 >= args.size()) return usage(a + " needs a value");
+            if (i + 1 >= args.size()) return usage(args[i] + " needs a value");
             v = args[++i];
         }
         if (a == "--help" || a == "-h") return runHelp({"terminal"}, std::cout, std::cerr);
@@ -912,13 +916,12 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
         else if (a == "--no-fit") { fitSet = true; fit = false; }
         else if (a == "--headed") headed = true;
         else if (a == "--headless" || a == "--quiet") {}
-        else if (a == "--user-data-dir") profile = v;
-        else if (a == "--download-dir") downloadDir = v;
         else if (a == "--bind") bind = v;
         else if (startsWith(a, "-")) return usage("unknown option " + args[i]);
         else if (url.empty()) url = normalizeURL(a);
         else return usage("one url at most (got '" + url + "' and '" + a + "')");
     }
+    if (int rc = launchFinish()) return rc;
     // Nothing to drive and nothing to paint: refuse before starting anything.
     if (!term::isTty()) { fprintf(stderr, "anoa terminal: stdin/stdout must be a terminal\n"); return kFailed; }
 
@@ -981,11 +984,6 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
     gBrowser.authToken = authToken == "auto" ? newId() : authToken;
     gBrowser.bindAddr = bind;
     if (!isLoopback(bind) && gBrowser.authToken.empty()) { gBrowser.authToken = newId(); gBrowser.tokenGenerated = true; }
-    if (!downloadDir.empty()) gBrowser.downloadDir = downloadDir;
-    for (int i = 1; i < argc; i++) {   // --user-data-dir / --download-dir given before the verb
-        if (startsWith(argv[i], "--user-data-dir=") && profile.empty()) profile = argv[i] + 16;
-        if (startsWith(argv[i], "--download-dir=") && downloadDir.empty()) gBrowser.downloadDir = argv[i] + 15;
-    }
     // Everything the browser (and WebKit's child processes, and a private Xvfb) writes to stderr would land on
     // the picture: send it elsewhere, and keep the real stderr for the lines printed after the terminal is back.
     int realErr = dup(STDERR_FILENO);
@@ -996,7 +994,7 @@ int runTerminalCommand(std::vector<std::string> args, int argc, char** argv) {
     auto realPrint = [realErr](const std::string& s) { (void)!write(realErr, s.data(), s.size()); };
 
     platform::init();
-    gBrowser.defaultCtx->store = platform::createStore(true, profile);
+    gBrowser.defaultCtx->store = launchStore();
     int bound = startServer(opt.port);
     if (bound < 0) {
         realPrint("anoa terminal: cannot listen on " + bind + ":" + std::to_string(opt.port) + "\n");

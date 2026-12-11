@@ -17,12 +17,13 @@
 #include "mcp/mcp.hpp"
 #include "browser.hpp"
 #include "import/cookies_import.hpp"
+#include "launch.hpp"
 #ifndef _WIN32
 #include "terminal/viewer.hpp"
 #endif
 
 #ifdef _WIN32
-int runWindowsBrowser(const std::string& startURL, const std::string& profile);
+int runWindowsBrowser(const std::string& startURL);
 #define SIGPIPE_IGNORE()
 #else
 int startServer(int port);
@@ -82,7 +83,9 @@ int main(int argc, char** argv) {
     // Agent commands (`anoa open …`, `anoa --tab t2 get text`) run and exit without
     // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
     {
-        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind", "--import"};
+        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind",
+            "--config", "--profile", "--profile-dir", "--user-data-dir", "--proxy", "--proxy-bypass", "--width", "--height",
+            "--max-renderers", "--extension", "--download-dir", "--embed-origin", "--term-host", "--term-port", "--term-token", "--import"};
         std::vector<std::string> rest;
         int verbAt = -1;
         for (int i = 1; i < argc; i++) {
@@ -123,19 +126,21 @@ int main(int argc, char** argv) {
             return runAgentCommand(rest);
         }
     }
-    std::string startURL = "about:blank", profile, importFrom;
+std::string startURL = "about:blank", importFrom;
     bool selfTest = false;
-    // Chrome-compatible flags; unknown flags are ignored so puppeteer.launch() works.
-    for (int i = 1; i < argc; i++) {
-        std::string a = argv[i];
+    // Chrome-compatible flags (and anoa v1's, in launch.cpp); unknown flags are ignored so puppeteer.launch() works.
+    std::vector<std::string> av(argv, argv + argc);
+    for (size_t i = 1; i < av.size(); i++) {
+        if (int r = launchFlag(av, i)) { if (r < 0) return 2; continue; }
+        std::string a = av[i];
         if (startsWith(a, "--remote-debugging-port=")) gBrowser.port = atoi(a.c_str() + 24);
         else if (startsWith(a, "--port=")) gBrowser.port = atoi(a.c_str() + 7);
-        else if ((a == "--port" || a == "-p") && i + 1 < argc) gBrowser.port = atoi(argv[++i]);
+        else if ((a == "--port" || a == "-p") && i + 1 < av.size()) gBrowser.port = atoi(av[++i].c_str());
         else if (a == "--headless" || (startsWith(a, "--headless=") && a != "--headless=false")) gBrowser.headless = true;
         else if (startsWith(a, "--auth-token=")) gBrowser.authToken = a.substr(13);
-        else if (a == "--auth-token" && i + 1 < argc) gBrowser.authToken = argv[++i];
+        else if (a == "--auth-token" && i + 1 < av.size()) gBrowser.authToken = av[++i];
         else if (startsWith(a, "--bind=")) gBrowser.bindAddr = a.substr(7);
-        else if (a == "--bind" && i + 1 < argc) gBrowser.bindAddr = argv[++i];
+        else if (a == "--bind" && i + 1 < av.size()) gBrowser.bindAddr = av[++i];
         else if (a == "--quiet") gBrowser.quiet = true;
         else if (a == "--self-test") selfTest = true;
         else if (startsWith(a, "--remote-allow-origins=")) {
@@ -145,30 +150,30 @@ int main(int argc, char** argv) {
                 gBrowser.allowOrigins.insert(v.substr(p, q == std::string::npos ? q : q - p));
                 p = q == std::string::npos ? q : q + 1;
             }
-        } else if (startsWith(a, "--embed-origin=")) gBrowser.allowOrigins.insert(a.substr(15));
-        else if (startsWith(a, "--download-dir=")) gBrowser.downloadDir = a.substr(15);
-        else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
-        else if (startsWith(a, "--import=")) importFrom = a.substr(9);
-        else if (a == "--import" && i + 1 < argc) importFrom = argv[++i];
+} else if (startsWith(a, "--import=")) importFrom = a.substr(9);
+        else if (a == "--import" && i + 1 < av.size()) importFrom = av[++i];
         else if (a == "--help" || a == "-h") {
             printf("anoa %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
-                   "usage: anoa [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n",
+                   "usage: anoa [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n"
+                   "            [--profile <name> | --ephemeral] [--profile-dir <dir>] [--proxy <url>] [--proxy-bypass <hosts>]\n"
+                   "            [--width <px>] [--height <px>] [--config <file.json|file.ini>]\n",
                    kAppVersion);
             return 0;
         } else if (!startsWith(a, "-")) startURL = normalizeURL(a);
     }
+    if (int rc = launchFinish()) return rc;
     if (gBrowser.authToken == "auto") gBrowser.authToken = newId();
     // Never an unguarded browser on the network: beyond loopback there is always a token, shown in the banner.
     if (!isLoopback(gBrowser.bindAddr) && gBrowser.authToken.empty()) { gBrowser.authToken = newId(); gBrowser.tokenGenerated = true; }
 #ifdef _WIN32
     (void)selfTest;
     if (!importFrom.empty()) importAfterStart(importFrom);
-    return runWindowsBrowser(startURL, profile);
+    return runWindowsBrowser(startURL);
 #else
     if (selfTest && gBrowser.port < 0) gBrowser.port = 0;
     SIGPIPE_IGNORE();
     platform::init();
-    gBrowser.defaultCtx->store = platform::createStore(true, profile);
+    gBrowser.defaultCtx->store = launchStore();
     if (gBrowser.port >= 0) {
         int p = startServer(gBrowser.port);
         if (p < 0) { fprintf(stderr, "anoa: cannot listen on %s:%d\n", gBrowser.bindAddr.c_str(), gBrowser.port); return 1; }

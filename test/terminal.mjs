@@ -354,6 +354,10 @@ try {
     const ok = terminal(['--port', String(tp), '--token', 't3rm', '--gfx', 'halfblock']);
     await ok.waitLog(/^frame /);
     assert.equal(await ok.quit(), 0);
+    // anoa v1's names for the same three.
+    const v1 = terminal(['--term-host', '127.0.0.1', '--term-port', String(tp), '--term-token=t3rm', '--gfx', 'halfblock']);
+    await v1.waitLog(/^frame /);
+    assert.equal(await v1.quit(), 0);
     const bad = terminal(['--port', String(tp), '--gfx', 'halfblock']);
     const code = await Promise.race([bad.exited, sleep(20000).then(() => 'hung')]);
     assert.notEqual(code, 0);

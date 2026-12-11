@@ -3,12 +3,14 @@
 // macOS backend: AppKit window + WKWebView. Compiled as Objective-C++ with ARC.
 
 #import <AppKit/AppKit.h>
+#import <Network/Network.h>
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 
 #include <map>
 
 #include "../browser.hpp"
+#include "../launch.hpp"
 
 static CGFloat kToolbar = 36;   // 0 in headless mode (no address bar)
 class MacTab;
@@ -75,7 +77,7 @@ public:
         webView = [[AnoaWebView alloc] initWithFrame:NSZeroRect configuration:cfg];
         NSWindowStyleMask style = gBrowser.headless ? NSWindowStyleMaskBorderless
             : NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-        window = [[AnoaWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800 + kToolbar) styleMask:style backing:NSBackingStoreBuffered defer:NO];
+        window = [[AnoaWindow alloc] initWithContentRect:NSMakeRect(0, 0, gLaunch.width, gLaunch.height + kToolbar) styleMask:style backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.acceptsMouseMovedEvents = YES;
         // WebKit ignores mouse moves in an inactive window. A headless window is never really key, so it says it
@@ -671,15 +673,41 @@ Tab* createTab(BrowserContext* ctx, const std::string& url, bool background) {
     return t;
 }
 
-void* createStore(bool persistent, const std::string& profileDir) {
+/// --proxy / --proxy-bypass on one data store.
+API_AVAILABLE(macos(14.0)) static void applyProxy(WKWebsiteDataStore* s) {
+    const ProxyUrl& p = gLaunch.proxyUrl;
+    nw_endpoint_t ep = nw_endpoint_create_host(p.host.c_str(), std::to_string(p.port).c_str());
+    nw_proxy_config_t cfg = p.scheme == "socks5" ? nw_proxy_config_create_socksv5(ep)
+                          : nw_proxy_config_create_http_connect(ep, p.scheme == "https" ? nw_tls_create_options() : nil);
+    if (!p.user.empty()) nw_proxy_config_set_username_and_password(cfg, p.user.c_str(), p.pass.c_str());
+    // An excluded domain covers its subdomains already: "*.internal" is "internal".
+    for (auto& h : proxyBypassHosts()) nw_proxy_config_add_excluded_domain(cfg, (startsWith(h, "*.") ? h.substr(2) : h).c_str());
+    s.proxyConfigurations = @[ cfg ];
+}
+
+void* createStore(bool persistent, const std::string& profile) {
     WKWebsiteDataStore* s;
+    // WKWebView keeps a store's files itself, keyed by a UUID: a named profile and --user-data-dir / --profile-dir each
+    // get their own, derived from the name and the directory so it is the same one on every run.
+    std::string key = gLaunch.dataDir.empty() ? profile : profile.empty() ? gLaunch.dataDir : gLaunch.dataDir + "/" + profile;
     if (!persistent) s = [WKWebsiteDataStore nonPersistentDataStore];
-    else if (!profileDir.empty()) {
-        // Separate persistent profile per --user-data-dir path (UUID derived from the path).
-        uint8_t u[16] = {0};
-        for (size_t i = 0; i < profileDir.size(); i++) u[i % 16] = (uint8_t)(u[i % 16] * 31 + profileDir[i]);
-        s = [WKWebsiteDataStore dataStoreForIdentifier:[[NSUUID alloc] initWithUUIDBytes:u]];
+    else if (!key.empty()) {
+        if (@available(macOS 14.0, *)) {
+            uint8_t u[16] = {0};
+            for (size_t i = 0; i < key.size(); i++) u[i % 16] = (uint8_t)(u[i % 16] * 31 + key[i]);
+            s = [WKWebsiteDataStore dataStoreForIdentifier:[[NSUUID alloc] initWithUUIDBytes:u]];
+        } else {
+            fprintf(stderr, "anoa: named profiles (--profile, --profile-dir, --user-data-dir) need macOS 14 or later\n");
+            exit(2);
+        }
     } else s = [WKWebsiteDataStore defaultDataStore];
+    if (!gLaunch.proxy.empty()) {
+        if (@available(macOS 14.0, *)) applyProxy(s);
+        else {
+            fprintf(stderr, "anoa: --proxy needs macOS 14 or later (WKWebsiteDataStore.proxyConfigurations)\n");
+            exit(2);
+        }
+    }
     return (__bridge_retained void*)s;
 }
 
