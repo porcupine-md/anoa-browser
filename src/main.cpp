@@ -52,7 +52,12 @@ static void importAfterStart(const std::string& spec) {
             std::vector<std::string> args = {"cookies", "import", spec.substr(0, colon), "--port", std::to_string(port)};
             if (colon != std::string::npos) args.insert(args.end(), {"--from-profile", spec.substr(colon + 1)});
             if (!gBrowser.authToken.empty()) args.insert(args.end(), {"--token", gBrowser.authToken});
+            // The report goes with the startup lines on stderr, as on Linux and macOS: the browser writes
+            // nothing else to stdout, which a launcher may be reading.
+            auto* saved = std::cout.rdbuf(std::cerr.rdbuf());
             runAgentCommand(args);
+            std::cout.flush();
+            std::cout.rdbuf(saved);
             return;
         }
     }).detach();
