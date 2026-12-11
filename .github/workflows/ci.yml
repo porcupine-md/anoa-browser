@@ -3,9 +3,49 @@ name: ci
 on:
   push:
   pull_request:
+    branches: [master]
   workflow_dispatch:
 
 jobs:
+  # Cheap checks of the distribution layer: Homebrew cask template, shell scripts, workflows,
+  # the installer against a fake release, and the two container Dockerfiles staying in step.
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: 1.7.7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Homebrew cask template
+        run: |
+          scripts/validate_homebrew_templates.sh
+          # And the full tap update, rendered into an empty tap (no clone, no push).
+          mkdir -p "$RUNNER_TEMP/tap" && echo fake > "$RUNNER_TEMP/fake.tar.gz"
+          scripts/update-homebrew-tap.sh v0.0.0 "$RUNNER_TEMP/fake.tar.gz" --tap-dir "$RUNNER_TEMP/tap"
+          if command -v ruby >/dev/null; then ruby -c "$RUNNER_TEMP/tap/Casks/anoa.rb"; fi
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh test/*.sh
+
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Installer against a fake release
+        run: test/install_test.sh
+
+      - name: Dockerfile and test/container.local.Dockerfile share their runtime stage
+        run: |
+          tail_of() { sed -n '/From here on identical/,$p' "$1" | tail -n +2; }
+          diff <(tail_of Dockerfile) <(tail_of test/container.local.Dockerfile)
+          pkgs() { grep -A2 'apt-get install' "$1" | grep -o 'libwebkit2gtk-4.1-0.*curl'; }
+          diff <(pkgs Dockerfile) <(pkgs test/container.local.Dockerfile)
+
   build-test:
     strategy:
       fail-fast: false
@@ -60,7 +100,7 @@ jobs:
         run: |
           "$ANOA_BIN" --version
           "$ANOA_BIN" --headless --port 9333 "--user-data-dir=$RUNNER_TEMP/diag" 2> diag.log &
-          for i in $(seq 1 30); do grep -q "DevTools listening" diag.log && break; sleep 1; done
+          for _ in $(seq 1 30); do grep -q "DevTools listening" diag.log && break; sleep 1; done
           cat diag.log
           curl -s --max-time 10 http://127.0.0.1:9333/json/version; echo
           curl -s --max-time 10 http://127.0.0.1:9333/json/list; echo
