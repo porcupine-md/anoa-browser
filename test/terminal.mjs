@@ -221,7 +221,9 @@ try {
     const m = host.mark();
     try {
     host.write(`${ESC}[1;3D`);
-    await until(async () => (await cli(port, 'get', 'url')).out === URL_('/long'), 'url back to /long');
+    let lastGet;
+    await until(async () => (lastGet = await cli(port, 'get', 'url')).out === URL_('/long'), 'url back to /long')
+      .catch(e => { e.message += `; last get url: ${JSON.stringify(lastGet)}`; throw e; });
     await until(() => loaded(port, '/long'), '/long loaded');
     host.write(`${ESC}[1;3C`);
     await until(async () => (await cli(port, 'get', 'url')).out === URL_('/second'), 'url forward to /second');
