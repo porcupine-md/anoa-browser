@@ -211,7 +211,11 @@ try {
   await step('a scroll brings a frame whose metadata has the offset', async () => {
     await streamFor(a, 300);
     await a.evaluate('scrollTo(0, 300)');
-    const f = await a.nextFrame(1500); await a.ack(f);
+    // A frame captured just before the scroll may still be on its way (seen windowed on macOS): the claim is
+    // that one showing the offset follows, not that it is the very next one.
+    const end = Date.now() + 1500;
+    let f;
+    do { f = await a.nextFrame(Math.max(1, end - Date.now())); await a.ack(f); } while (Math.round(f.metadata.scrollOffsetY) !== 300 && Date.now() < end);
     assert.equal(Math.round(f.metadata.scrollOffsetY), 300);
   });
 
