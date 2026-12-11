@@ -86,7 +86,13 @@ before(async () => {
   proxyPort = proxy.address().port;
 });
 
-after(() => { site?.close(); proxy?.close(); setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref(); });
+// Anything that escapes after the tests would only show as a bare "exit 1" for the file: say what it was.
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, e => { console.error(`v1compat: ${ev}:`, e); process.exitCode = 1; });
+
+after(() => {
+  site?.close(); proxy?.close();
+  setTimeout(() => { if (process.exitCode) console.error(`v1compat: exiting with ${process.exitCode}`); process.exit(process.exitCode ?? 0); }, 200).unref();
+});
 
 describe('v1 flags: refused and ignored', () => {
   it('--extension: exit 2, says WebKit has no extensions', async () => {
