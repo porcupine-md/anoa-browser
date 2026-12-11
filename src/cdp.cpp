@@ -7,6 +7,7 @@
 
 #include "browser.hpp"
 #include "js.hpp"
+#include "launch.hpp"
 
 Browser gBrowser;
 bool gDebug = false;
@@ -415,12 +416,16 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
             c->store = platform::createStore(false, "");
             ctx = c.get();
             gBrowser.contexts[c->id] = std::move(c);
+        } else if (!profile.empty() && profile == gLaunch.profile) {
+            ctx = gBrowser.defaultCtx.get();   // the --profile store: a second one on the same directory would fight over it
         } else if (!profile.empty()) {
+            if (!validProfileName(profile)) return fail("a profile name is letters, digits, '-', '_' and '.'");
             auto& slot = gBrowser.profiles[profile];
             if (!slot) {
                 slot = std::make_unique<BrowserContext>();
                 slot->id = "profile:" + profile;
-                slot->store = platform::createStore(true, "profile:" + profile);
+                slot->persistent = !gLaunch.ephemeral;
+                slot->store = platform::createStore(!gLaunch.ephemeral, "profile:" + profile);
             }
             ctx = slot.get();
         }

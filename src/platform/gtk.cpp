@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include "../browser.hpp"
+#include "../launch.hpp"
 
 class GtkTab;
 
@@ -90,13 +91,13 @@ public:
             webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
             // Rendered into an off-screen buffer: nothing is mapped on the display.
             window = gtk_offscreen_window_new();
-            gtk_widget_set_size_request(GTK_WIDGET(view), 1280, 800);
+            gtk_widget_set_size_request(GTK_WIDGET(view), gLaunch.width, gLaunch.height);
             gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
             connectSignals();
             return;
         }
         window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-        gtk_window_set_default_size(GTK_WINDOW(window), 1280, 836);
+        gtk_window_set_default_size(GTK_WINDOW(window), gLaunch.width, gLaunch.height + 36);   // + the toolbar
         gtk_window_set_title(GTK_WINDOW(window), "New Tab");
         GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -699,14 +700,32 @@ Tab* createTab(BrowserContext* ctx, const std::string& url, bool background) {
     return t;
 }
 
-void* createStore(bool persistent, const std::string& profileDir) {
+void* createStore(bool persistent, const std::string& profile) {
     WebKitWebsiteDataManager* mgr;
     if (!persistent) mgr = webkit_website_data_manager_new_ephemeral();
     else {
-        std::string base = std::string(g_get_user_data_dir()) + "/anoa/v2";
-        std::string dir = startsWith(profileDir, "profile:") ? base + "/profiles/" + profileDir.substr(8) : !profileDir.empty() ? profileDir : base;
-        std::string cache = !profileDir.empty() ? profileDir + "/cache" : std::string(g_get_user_cache_dir()) + "/anoa/v2";
+        // --user-data-dir / --profile-dir keeps the cache inside it; the default follows XDG. Named profiles nest in either.
+        const std::string& d = gLaunch.dataDir;
+        std::string dir = d.empty() ? std::string(g_get_user_data_dir()) + "/anoa/v2" : d;
+        std::string cache = d.empty() ? std::string(g_get_user_cache_dir()) + "/anoa/v2" : d + "/cache";
+        if (startsWith(profile, "profile:")) {
+            dir += "/profiles/" + profile.substr(8);
+            cache += "/profiles/" + profile.substr(8);
+        }
         mgr = webkit_website_data_manager_new("base-data-directory", dir.c_str(), "base-cache-directory", cache.c_str(), nullptr);
+        // Without this WebKitGTK keeps cookies in memory only, and a persistent profile forgets every login.
+        g_mkdir_with_parents(dir.c_str(), 0700);
+        webkit_cookie_manager_set_persistent_storage(webkit_website_data_manager_get_cookie_manager(mgr), (dir + "/cookies.sqlite").c_str(),
+                                                     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    }
+    if (!gLaunch.proxy.empty()) {
+        auto hosts = proxyBypassHosts();
+        std::vector<const char*> ignore;
+        for (auto& h : hosts) ignore.push_back(h.c_str());
+        ignore.push_back(nullptr);
+        WebKitNetworkProxySettings* ps = webkit_network_proxy_settings_new(gLaunch.proxy.c_str(), ignore.data());
+        webkit_website_data_manager_set_network_proxy_settings(mgr, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
+        webkit_network_proxy_settings_free(ps);
     }
     WebKitWebContext* c = webkit_web_context_new_with_website_data_manager(mgr);
     g_object_unref(mgr);

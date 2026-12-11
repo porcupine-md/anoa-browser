@@ -16,6 +16,7 @@
 #include "../agent/cli.hpp"
 #include "../agent/transport.hpp"
 #include "../browser.hpp"
+#include "../launch.hpp"
 #include "mcp.hpp"
 
 #ifndef _WIN32
@@ -212,6 +213,9 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
     std::string token = take("--token", getenv("ANOA_TOKEN") ? getenv("ANOA_TOKEN") : "");
     bool attachOnly = false, headed = false;
     for (auto& a : args) { attachOnly = attachOnly || a == "--attach-only"; headed = headed || a == "--headed"; }
+    for (size_t i = 0; i < args.size(); i++)   // used when this process has to start the browser
+        if (launchFlag(args, i) < 0) return 2;
+    if (int rc = launchFinish()) return rc;
 
     // A browser is already listening: drive it over its CDP port.
     {
@@ -236,11 +240,7 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
         wchar_t self[MAX_PATH];
         GetModuleFileNameW(nullptr, self, MAX_PATH);
         std::wstring cmd = L"\"" + std::wstring(self) + L"\" --headless --port " + std::to_wstring(port);
-        for (int i = 1; i < argc; i++)
-            if (startsWith(argv[i], "--user-data-dir=") || startsWith(argv[i], "--download-dir=")) {
-                std::string a = argv[i];
-                cmd += L" \"" + std::wstring(a.begin(), a.end()) + L"\"";
-            }
+        for (auto& a : gLaunch.args) cmd += L" \"" + std::wstring(a.begin(), a.end()) + L"\"";
         if (!token.empty()) cmd += L" --auth-token=" + std::wstring(token.begin(), token.end());
         HANDLE job = CreateJobObjectW(nullptr, nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
@@ -276,12 +276,10 @@ int runMcpStdio(std::vector<std::string> args, int argc, char** argv) {
 #else
     // Nothing listening: this process becomes the browser. The CDP/MCP port is opened too, so shell
     // commands can drive the same browser while the agent does.
-    std::string profile;
-    for (int i = 1; i < argc; i++) if (startsWith(argv[i], "--user-data-dir=")) profile = argv[i] + 16;
     gBrowser.headless = !headed;
     gBrowser.authToken = token;
     platform::init();
-    gBrowser.defaultCtx->store = platform::createStore(true, profile);
+    gBrowser.defaultCtx->store = launchStore();
     int bound = startServer(port);
     gBrowser.port = bound >= 0 ? bound : port;
     if (bound >= 0) printBanner(headed ? "windowed, for this MCP client" : "headless, for this MCP client");

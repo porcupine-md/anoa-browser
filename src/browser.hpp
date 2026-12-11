@@ -356,7 +356,8 @@ void later(int ms, std::function<void()> fn);
 /// to a crawl, which turned a 50 fps screencast into 2 fps). No-op where there is nothing to hold off.
 void busy(bool on);
 Tab* createTab(BrowserContext* ctx, const std::string& url, bool background);
-void* createStore(bool persistent, const std::string& profileDir);
+/// profile: "" (the default store) or "profile:<name>"; both live under --user-data-dir / --profile-dir when given.
+void* createStore(bool persistent, const std::string& profile);
 void destroyStore(void* store);
 void getCookies(BrowserContext* ctx, std::function<void(std::vector<Cookie>)> cb);
 void setCookies(BrowserContext* ctx, const std::vector<Cookie>& c, std::function<void()> cb);

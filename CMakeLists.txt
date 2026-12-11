@@ -11,14 +11,14 @@ endif()
 # `anoa terminal` (POSIX only: termios, SIGWINCH).
 set(TERMINAL src/terminal/term.cpp src/terminal/input.cpp src/terminal/render.cpp src/terminal/viewer.cpp)
 
-set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp)
+set(CORE src/main.cpp src/launch.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp)
 
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
   add_executable(anoa ${CORE} ${TERMINAL} src/platform/mac.mm)
   set_source_files_properties(src/platform/mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-  target_link_libraries(anoa "-framework AppKit" "-framework WebKit" z)
+  target_link_libraries(anoa "-framework AppKit" "-framework WebKit" "-framework Network" z)
   target_link_options(anoa PRIVATE $<$<CONFIG:Release>:-Wl,-dead_strip -Wl,-x -Wl,-S>)
 
 elseif(UNIX)
@@ -55,7 +55,7 @@ elseif(WIN32)
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64")
     set(WV2_ARCH arm64)
   endif()
-  add_executable(anoa src/main.cpp src/cdp.cpp src/tab.cpp src/agent/transport.cpp src/agent/cli.cpp src/agent/help.cpp
+  add_executable(anoa src/main.cpp src/launch.cpp src/cdp.cpp src/tab.cpp src/agent/transport.cpp src/agent/cli.cpp src/agent/help.cpp
                  src/mcp/tools.cpp src/mcp/server.cpp src/platform/win.cpp)
   target_include_directories(anoa PRIVATE ${WV2_DIR}/build/native/include)
   target_link_libraries(anoa ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32)

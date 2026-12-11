@@ -17,6 +17,7 @@
 #include <wrl.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <map>
@@ -30,6 +31,7 @@
 #include "../agent/transport.hpp"
 #include "../browser.hpp"
 #include "../js.hpp"
+#include "../launch.hpp"
 #include "../mcp/mcp.hpp"
 #include "../view_html.hpp"
 #include "../ws.hpp"
@@ -407,10 +409,15 @@ void onController(WinTab* t, NewTab req, std::function<void(std::string)> done, 
 }
 
 void createTab(NewTab req, std::function<void(std::string)> done) {
+    // --profile / --ephemeral are every tab's default (a popup also has to be in its opener's profile).
+    if (req.profile.empty() && !req.inPrivate) {
+        req.profile = gLaunch.profile;
+        req.inPrivate = gLaunch.ephemeral;
+    }
     auto* t = new WinTab;
     gTabs.emplace_back(t);
     HINSTANCE inst = GetModuleHandleW(nullptr);
-    t->hwnd = CreateWindowW(L"anoa", L"anoa", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800 + (gBrowser.headless ? 0 : kBar),
+    t->hwnd = CreateWindowW(L"anoa", L"anoa", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, gLaunch.width, gLaunch.height + (gBrowser.headless ? 0 : kBar),
                             nullptr, nullptr, inst, nullptr);
     SetWindowLongPtrW(t->hwnd, GWLP_USERDATA, (LONG_PTR)t);
     if (!gBrowser.headless) {
@@ -678,6 +685,7 @@ void proxy(std::shared_ptr<Conn> c, std::string buf, const std::string& upstream
                 req.name = p.value("anoaName", "");
                 req.inPrivate = p.value("anoaIsolated", false);
                 req.profile = p.value("anoaProfile", "");
+                if (!req.profile.empty() && !validProfileName(req.profile)) return replyError("a profile name is letters, digits, '-', '_' and '.'");
                 if (!req.name.empty()) {
                     std::lock_guard<std::mutex> lk(gMu);
                     for (auto& [_, meta] : gMeta)
@@ -937,16 +945,30 @@ void deleteCookies(BrowserContext*, const std::vector<Cookie>&, std::function<vo
 void cancelDownload(void* handle) { ((ICoreWebView2DownloadOperation*)handle)->Cancel(); }
 }  // namespace platform
 
-int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
+int runWindowsBrowser(const std::string& startURL) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     gPort = gBrowser.port;
-    if (profile.empty()) {
+    if (gLaunch.ephemeral) {
+        // InPrivate keeps cookies and storage off disk, but the browser process still writes its own files to the
+        // user data folder: give it a throwaway one.
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        gDataDir = std::wstring(tmp) + L"anoa-" + widen(newId());
+    } else if (gLaunch.dataDir.empty()) {
         wchar_t* local = nullptr;
         SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local);
         gDataDir = std::wstring(local) + L"\\anoa\\v2";
         CoTaskMemFree(local);
     } else {
-        gDataDir = widen(profile);
+        gDataDir = widen(gLaunch.dataDir);
+    }
+    // WebView2 wants an absolute folder whose parent exists; %LOCALAPPDATA%\anoa does not on a first run.
+    wchar_t full[MAX_PATH];
+    if (GetFullPathNameW(gDataDir.c_str(), MAX_PATH, full, nullptr)) gDataDir = full;
+    int made = SHCreateDirectoryExW(nullptr, gDataDir.c_str(), nullptr);
+    if (made != ERROR_SUCCESS && made != ERROR_ALREADY_EXISTS) {
+        fprintf(stderr, "anoa: cannot create the data directory %s\n", narrow(gDataDir.c_str()).c_str());
+        return 1;
     }
     if (gBrowser.downloadDir.empty()) {
         wchar_t* dl = nullptr;
@@ -980,6 +1002,14 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     // Port 0: Chromium picks one and writes it to DevToolsActivePort (it does not for an explicit port).
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
     std::wstring args = L"--remote-debugging-port=0";
+    if (!gLaunch.proxy.empty()) {
+        const ProxyUrl& p = gLaunch.proxyUrl;
+        std::string host = p.host.find(':') != std::string::npos ? "[" + p.host + "]" : p.host;
+        args += L" --proxy-server=" + widen(p.scheme + "://" + host + ":" + std::to_string(p.port));
+        std::string bypass;
+        for (auto& h : proxyBypassHosts()) bypass += (bypass.empty() ? "" : ";") + h;
+        if (!bypass.empty()) args += L" \"--proxy-bypass-list=" + widen(bypass) + L"\"";
+    }
     options->put_AdditionalBrowserArguments(args.c_str());
 
     std::string firstUrl = startURL;
@@ -1012,6 +1042,10 @@ int runWindowsBrowser(const std::string& startURL, const std::string& profile) {
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+    if (gLaunch.ephemeral) {   // best effort: WebView2's processes may still hold files for a moment
+        std::error_code ec;
+        std::filesystem::remove_all(gDataDir, ec);
     }
     return (int)msg.wParam;
 }
