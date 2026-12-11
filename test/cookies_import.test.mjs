@@ -135,7 +135,8 @@ describe('cookies import', () => {
     browser?.proc.kill('SIGKILL');
     ffdb?.close();
     site.close();
-    rmSync(tmp, { recursive: true, force: true });
+    // WebView2's helper processes outlive the browser by a moment and hold its profile's files (EBUSY on Windows).
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch {}
   });
   const anoa = (...a) => run([...a, '--port', String(port)]);
   const siteSees = async () => {

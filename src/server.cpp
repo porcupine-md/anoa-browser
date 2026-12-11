@@ -4,6 +4,7 @@
 // Bound to 127.0.0.1 with the same Host/Origin checks Chrome does. Socket I/O runs on worker
 // threads; all browser state is touched on the UI thread via platform::post.
 
+#include <cerrno>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -107,7 +108,8 @@ void serve(int fd) {
     std::string buf;
     char tmp[65536];
     auto readMore = [&]() -> bool {
-        ssize_t n = ::recv(fd, tmp, sizeof tmp, 0);
+        ssize_t n;
+        do n = ::recv(fd, tmp, sizeof tmp, 0); while (n < 0 && errno == EINTR);   // a signal is not the client leaving
         if (n <= 0) return false;
         buf.append(tmp, n);
         return true;

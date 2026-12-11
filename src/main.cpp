@@ -35,13 +35,14 @@ void runSelfTest();
 
 #ifdef _WIN32
 /// --import on Windows: WebView2's cookie store is reached through its CDP, so the import runs as the agent command
-/// would, against our own port, once the browser is up.
-static void importAfterStart(const std::string& spec) {
+/// would, against our own port, once the browser is up. The first tab waits on about:blank and goes to the start url
+/// only after the import, so its first request already carries the cookies, as on Linux and macOS.
+static void importAfterStart(const std::string& spec, const std::string& startURL) {
     if (gBrowser.port < 0) {
         fprintf(stderr, "anoa: --import on Windows needs --port: the cookies go in through the CDP endpoint once the browser is up\n");
         return;
     }
-    std::thread([spec] {
+    std::thread([spec, startURL] {
         for (int i = 0; i < 300; i++, std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
             int port = gBrowser.port;
             sock_t fd = port > 0 ? netConnect("127.0.0.1", port) : kBadSock;
@@ -57,6 +58,14 @@ static void importAfterStart(const std::string& spec) {
             auto* saved = std::cout.rdbuf(std::cerr.rdbuf());
             runAgentCommand(args);
             std::cout.flush();
+            if (startURL != "about:blank") {
+                struct Discard : std::streambuf { int overflow(int c) override { return c; } } discard;
+                std::cout.rdbuf(&discard);   // `open` prints the page it reached; nobody asked for it here
+                std::vector<std::string> open = {"open", startURL, "--port", std::to_string(port)};
+                if (!gBrowser.authToken.empty()) open.insert(open.end(), {"--token", gBrowser.authToken});
+                runAgentCommand(open);
+                std::cout.flush();
+            }
             std::cout.rdbuf(saved);
             return;
         }
@@ -179,8 +188,8 @@ std::string startURL = "about:blank", importFrom;
     if (!isLoopback(gBrowser.bindAddr) && gBrowser.authToken.empty()) { gBrowser.authToken = newId(); gBrowser.tokenGenerated = true; }
 #ifdef _WIN32
     (void)selfTest;
-    if (!importFrom.empty()) importAfterStart(importFrom);
-    return runWindowsBrowser(startURL);
+    if (!importFrom.empty()) importAfterStart(importFrom, startURL);
+    return runWindowsBrowser(importFrom.empty() ? startURL : "about:blank");
 #else
     if (selfTest && gBrowser.port < 0) gBrowser.port = 0;
     SIGPIPE_IGNORE();
