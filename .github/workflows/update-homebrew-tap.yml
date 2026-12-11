@@ -1,0 +1,63 @@
+name: Update Homebrew tap
+
+# (Re)sync Casks/anoa.rb in porcupine-md/homebrew-tap with an existing GitHub Release: for when
+# the tap step of the Release workflow was skipped (no HOMEBREW_TAP_TOKEN), failed, or the
+# release was made by hand. Same script as the Release workflow: scripts/update-homebrew-tap.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v2.0.0). Empty = the latest release.'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Render and validate only, do not push'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  update-tap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Syncing the tap to $TAG"
+
+      - name: Download and verify the macOS tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'anoa-macos-universal.tar.gz' --pattern 'SHA256SUMS'
+          grep ' anoa-macos-universal.tar.gz$' SHA256SUMS | sha256sum -c -
+
+      - name: Update the cask
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN not set: cannot reach the tap."
+            exit 1
+          fi
+          args=(--push)
+          if [ "$DRY_RUN" = true ]; then args=(); fi
+          scripts/update-homebrew-tap.sh "$TAG" anoa-macos-universal.tar.gz "${args[@]}"
