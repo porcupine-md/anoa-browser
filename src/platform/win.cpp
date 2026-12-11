@@ -453,8 +453,8 @@ struct Conn {
 };
 
 void respond(Conn& c, int code, const std::string& body, const std::string& type = "application/json; charset=UTF-8", const std::string& extra = "") {
-    const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden"
-                       : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : "Internal Server Error";
+    const char* reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 302 ? "Found" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden"
+                       : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" : code == 410 ? "Gone" : "Internal Server Error";
     c.send("HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
            "\r\n" + extra + "Connection: close\r\n\r\n" + body);
 }
@@ -845,6 +845,11 @@ void serve(sock_t fd) {
                          "<p>MCP: POST JSON-RPC to <code>/mcp</code>, or run <code>anoa mcp</code>.</p><p>CDP: <code>/json/version</code>.</p>",
                 "text/html; charset=utf-8");
         return done();
+    }
+    {
+        int code;
+        std::string body, extra;
+        if (v1Render(path, query, code, body, extra)) { respond(*c, code, body, "text/plain; charset=utf-8", extra); return done(); }
     }
     if (!gBrowser.authToken.empty()) {
         if (requestToken(h, query) != gBrowser.authToken) {

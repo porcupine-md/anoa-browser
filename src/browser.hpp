@@ -302,6 +302,22 @@ inline std::string requestToken(const std::map<std::string, std::string>& h, con
     return "";
 }
 
+/// anoa v1's live view was /render: it moves to /view (the query, token included, goes along). Its /render/* REST verbs
+/// are gone; the CLI and MCP do what they did. Answered before the token check: neither answer gives anything away.
+inline bool v1Render(const std::string& path, const std::string& query, int& code, std::string& body, std::string& extra) {
+    if (path != "/render" && !startsWith(path, "/render/")) return false;
+    if (path == "/render" || path == "/render/") {
+        code = 302;
+        extra = "Location: /view" + (query.empty() ? "" : "?" + query) + "\r\n";
+        body = "The live view moved to /view\n";
+    } else {
+        code = 410;
+        body = "anoa v2 has no /render/* endpoints. Watch and drive the browser at /view; script it with the anoa CLI "
+               "(anoa help) or over MCP (POST /mcp, or anoa mcp).\n";
+    }
+    return true;
+}
+
 inline bool isLoopback(const std::string& a) { return startsWith(a, "127.") || a == "localhost" || a == "::1"; }
 
 /// How to reach this browser, after the DevTools line (which Puppeteer/Playwright parse and so stays first and
