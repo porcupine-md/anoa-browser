@@ -165,16 +165,16 @@ describe('--profile / --profile-dir / --ephemeral', () => {
     return b.out('eval', 'document.cookie');
   };
 
-  it('a named profile keeps its cookies across a restart, under <profile-dir>/profiles/<name>', async () => {
+  it('a named profile keeps its cookies across a restart', async () => {
     const dir = tmp('anoa-v1-prof-'), cwd = tmp('anoa-v1-cwd-');
     const port = await freePort();
     const args = ['--profile-dir', dir, '--profile', 'work', '--port', String(port)];
     let b = await browser(args, port, { cwd });
     try { await setCookie(b); } finally { await b.close(); }
-    // Where the profile lives on disk is the engine's: <dir>/profiles/<name> (WebKitGTK), WebView2's
-    // <dir>/EBWebView/<name>, and nowhere under <dir> on macOS (WKWebsiteDataStore by identifier).
-    const onDisk = { linux: join(dir, 'profiles', 'work'), win32: join(dir, 'EBWebView', 'work') }[process.platform];
-    if (onDisk) assert.ok(existsSync(onDisk), `profile directory created on first use (${onDisk})`);
+    // Where the profile lives on disk is the engine's: <dir>/profiles/<name> with WebKitGTK; WebView2 lays out
+    // its own user data folder (<dir> is it); nothing under <dir> on macOS (WKWebsiteDataStore by identifier).
+    if (process.platform === 'linux') assert.ok(existsSync(join(dir, 'profiles', 'work')), 'profile directory created on first use');
+    if (process.platform === 'win32') assert.ok(readdirSync(dir).length > 0, 'WebView2 wrote its user data under --profile-dir');
     assert.deepEqual(readdirSync(cwd), [], 'nothing written to the working directory');
     b = await browser(args, port, { cwd });
     try {
