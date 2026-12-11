@@ -560,7 +560,10 @@ bool Viewer::handleInput(const InputEvent& e) {
     }
     case K::Click: {
         int x, y;
-        if (e.row >= pageRows() || !mapCellToPage(map_, e.col, e.row, x, y)) break;
+        if (e.row >= pageRows() || !mapCellToPage(map_, e.col, e.row, x, y)) {
+            logLine("input click %d,%d off the page (page rows %d, map %dx%d)", e.col, e.row, pageRows(), map_.dispCols, map_.dispRows);
+            break;
+        }
         Job j{Job::Click};
         j.x = x, j.y = y, j.button = e.button;
         in_->push(j);
@@ -711,6 +714,7 @@ int Viewer::run() {
                 break;
             }
             if ((p.revents & (POLLHUP | POLLERR | POLLNVAL)) && burst.empty()) eof = true;
+            if (gDebug && !burst.empty()) logLine("raw %s", json(burst).dump().c_str());
             for (auto& e : parser_.feed(burst.data(), burst.size()))
                 if (!handleInput(e)) { running = false; break; }
             if (eof) running = false;

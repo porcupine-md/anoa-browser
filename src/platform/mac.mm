@@ -174,25 +174,36 @@ public:
         if (l.currentItem) [all addObject:l.currentItem];
         [all addObjectsFromArray:l.forwardList];
         if (index < 0 || index >= (int)all.count) return;
-        WKBackForwardListItem* item = all[index];
-        WKNavigation* nav = [webView goToBackForwardListItem:item];
-        // A move WebKit does not report (nil, or a back/forward cache restore with no delegate call at all, seen
-        // on macOS CI) would leave Page.navigateToHistoryEntry and whatever waits behind it hanging.
-        auto answer = [this] { if (awaitingStart && navReply) { auto r = navReply; navReply = nullptr; awaitingStart = false; r(std::nullopt); } };
-        if (!nav) return answer();
-        std::string tid = id;
-        NSURL* want = item.URL;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (gBrowser.tab(tid) == this && [webView.URL isEqual:want]) answer();
-        });
+        WKNavigation* nav = [webView goToBackForwardListItem:all[index]];
+        DLOG("[nav %.3f] goToHistory %d/%d -> %p\n", mono(), index, (int)all.count, nav);
+        if (!nav && awaitingStart && navReply) { auto r = navReply; navReply = nullptr; awaitingStart = false; r(std::nullopt); }
+    }
+
+    // JS calls still running in the current document. A document that goes into the back/forward cache is
+    // suspended with its promises, and WebKit never calls their completion handlers: a commit answers them,
+    // as Chrome does, or the CDP call behind them hangs until the client gives up (30 s for the CLI).
+    struct PendingJS { bool answered = false; std::function<void(bool, std::string, bool)> cb; };
+    std::vector<std::shared_ptr<PendingJS>> pendingJS;
+    void dropPendingJS() {
+        auto gone = std::move(pendingJS);
+        pendingJS.clear();
+        for (auto& p : gone)
+            if (!p->answered) { p->answered = true; p->cb(false, "Execution context was destroyed.", true); }
     }
     void callJS(int w, const std::string& body, const std::string& arg, std::function<void(bool, std::string, bool)> cb) override {
+        auto p = std::make_shared<PendingJS>();
+        p->cb = std::move(cb);
+        pendingJS.push_back(p);
+        std::string tid = id;
         [webView callAsyncJavaScript:ns(body) arguments:@{@"__wkPj" : ns(arg)} inFrame:nil inContentWorld:world(w)
                    completionHandler:^(::id result, NSError* err) {
-                       if (!err) return cb(true, [result isKindOfClass:NSString.class] ? str(result) : "", false);
+                       if (p->answered) return;
+                       p->answered = true;
+                       if (gBrowser.tab(tid) == this) std::erase(pendingJS, p);   // the tab may be gone
+                       if (!err) return p->cb(true, [result isKindOfClass:NSString.class] ? str(result) : "", false);
                        bool jsExc = [err.domain isEqualToString:WKErrorDomain] && err.code == WKErrorJavaScriptExceptionOccurred;
                        NSString* msg = err.userInfo[@"WKJavaScriptExceptionMessage"] ?: err.localizedDescription;
-                       cb(false, str(msg), jsExc);
+                       p->cb(false, str(msg), jsExc);
                    }];
     }
     void evalJS(int w, const std::string& src) override {
@@ -458,6 +469,7 @@ static void showTab(MacTab* t, bool background) {
 
 // ---- navigation ----
 - (void)webView:(WKWebView*)wv didStartProvisionalNavigation:(WKNavigation*)nav {
+    DLOG("[nav %.3f] start %p %s\n", mono(), nav, wv.URL.absoluteString.UTF8String);
     if (!tab || nav == tab->initialNav) return;
     tab->startedNav = nav;
     tab->onProvisionalStart();
@@ -486,19 +498,23 @@ static void showTab(MacTab* t, bool background) {
     [self adopt:download url:a.request.URL];
 }
 - (void)webView:(WKWebView*)wv didCommitNavigation:(WKNavigation*)nav {
+    DLOG("[nav %.3f] commit %p %s\n", mono(), nav, wv.URL.absoluteString.UTF8String);
     if (!tab || nav == tab->initialNav) return;
     // A back/forward cache restore can commit without a provisional start; without one the
     // pending Page.navigateToHistoryEntry never learns the load is its own and never answers.
     if (nav != tab->startedNav) tab->onProvisionalStart();
     tab->startedNav = nil;
+    tab->dropPendingJS();
     tab->onCommit();
 }
 - (void)webView:(WKWebView*)wv didFinishNavigation:(WKNavigation*)nav {
+    DLOG("[nav %.3f] finish %p %s\n", mono(), nav, wv.URL.absoluteString.UTF8String);
     if (!tab) return;
     if (nav == tab->initialNav) { tab->initialNav = nil; tab->dclFired = true; return; }
     tab->onFinish();
 }
 - (void)fail:(WKNavigation*)nav error:(NSError*)e {
+    DLOG("[nav %.3f] fail %p %ld\n", mono(), nav, (long)e.code);
     if (!tab) return;
     if (nav == tab->initialNav) { tab->initialNav = nil; return; }
     tab->onFail(netErrorText(e.code, str(e.domain)), e.code == NSURLErrorCancelled);

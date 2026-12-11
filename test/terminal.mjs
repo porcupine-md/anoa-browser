@@ -64,7 +64,9 @@ const reachable = async port => { try { const r = await fetch(`http://127.0.0.1:
 /** The viewer in a pty, with its log. */
 function terminal(args, { cols = 100, rows = 31, env = {} } = {}) {
   const log = join(tmp('anoa-term-log-'), 'term.log');
-  const t = spawnPty([BIN, 'terminal', ...args], { cols, rows, env: { ANOA_TERM_LOG: log, ...env } });
+  const dbg = process.env.ANOA_DEBUG ? { ANOA_DEBUG: '1', ANOA_TERM_STDERR: join(tmp('anoa-term-err-'), 'err.log') } : {};
+  const t = spawnPty([BIN, 'terminal', ...args], { cols, rows, env: { ANOA_TERM_LOG: log, ...dbg, ...env } });
+  t.errLog = () => dbg.ANOA_TERM_STDERR && existsSync(dbg.ANOA_TERM_STDERR) ? readFileSync(dbg.ANOA_TERM_STDERR, 'utf8') : '';
   procs.push(t);
   t.logLines = () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
   t.frames = () => t.logLines().filter(l => l.startsWith('frame '));
@@ -75,7 +77,7 @@ function terminal(args, { cols = 100, rows = 31, env = {} } = {}) {
       const hit = t.logLines().slice(from).find(l => re.test(l));
       if (hit) return hit;
       if (t.code() !== null) throw new Error(`terminal exited (${t.code()}) waiting for log ${re}; output tail: ${JSON.stringify(plain(t.text()).slice(-500))}`);
-      if (Date.now() > end) throw new Error(`timed out waiting for log ${re}; log tail: ${JSON.stringify(t.logLines().slice(-8))}`);
+      if (Date.now() > end) throw new Error(`timed out waiting for log ${re}; log since: ${JSON.stringify(t.logLines().slice(from).slice(-20))}`);
       await sleep(30);
     }
   };
@@ -230,6 +232,7 @@ try {
     await until(() => loaded(port, '/second'), '/second loaded again');
     } catch (e) {
       e.message += `; url: ${(await cli(port, 'get', 'url')).out}; viewer log: ${JSON.stringify(host.logLines().slice(m))}`;
+      if (process.env.ANOA_DEBUG) console.error('---- browser stderr (tail) ----\n' + host.errLog().split('\n').slice(-150).join('\n'));
       throw e;
     }
   });

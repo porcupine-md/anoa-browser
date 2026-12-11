@@ -338,6 +338,8 @@ void dispatch(Session* s, const std::string& method, const json& p, Done r) {
     auto fail = [&](const std::string& m) { r(Result::Err(m)); };
     Conn* c = s->conn;
     Tab* st = gBrowser.tab(s->tabId);
+    DLOG("[cdp %.3f] %s %s\n", mono(), method.c_str(), method == "Runtime.evaluate" ? p.value("expression", "").substr(0, 60).c_str() : p.dump().substr(0, 120).c_str());
+    if (gDebug) { auto r0 = r; r = [method, r0](Result x) { DLOG("[cdp %.3f] <- %s %s\n", mono(), method.c_str(), x.ok ? "ok" : x.error.c_str()); r0(std::move(x)); }; }
     auto targetTab = [&]() -> Tab* { auto t = gBrowser.tab(p.value("targetId", "")); return t ? t : st; };
 
     if (method == "Browser.getVersion")
