@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>anoa — install and CLI reference</title>
-<meta name="description" content="How to install anoa on macOS, Linux, Windows and in a container, and every command and option it takes.">
+<meta name="description" content="How to install anoa on macOS, Linux, Windows, in a container and with Nix, every command and option it takes, and what changed from v1.">
 <link rel="icon" href="images/anoa-mascot.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -31,13 +31,14 @@
     <aside class="toc">
       <h4>Install</h4>
       <ul>
+        <li><a href="#script">Install script</a></li>
         <li><a href="#macos">macOS</a></li>
         <li><a href="#linux">Linux</a></li>
         <li><a href="#nix">Nix</a></li>
         <li><a href="#windows">Windows</a></li>
         <li><a href="#container">Container</a></li>
-        <li><a href="#e2b">E2B sandbox</a></li>
         <li><a href="#source">From source</a></li>
+        <li><a href="#upgrading">Upgrading from v1</a></li>
       </ul>
       <h4>Running it</h4>
       <ul>
@@ -45,7 +46,7 @@
         <li><a href="#reaching">Reaching one</a></li>
         <li><a href="#sessions">Sessions and profiles</a></li>
         <li><a href="#proxy">Proxy</a></li>
-        <li><a href="#memory">Memory, many tabs</a></li>
+        <li><a href="#import">Cookie import</a></li>
         <li><a href="#terminal-opts">Terminal viewer</a></li>
       </ul>
       <h4>Commands</h4>
@@ -59,15 +60,15 @@
         <li><a href="#capture">Capture</a></li>
         <li><a href="#state">State</a></li>
         <li><a href="#debug">Debug</a></li>
+        <li><a href="#view">View and handoff</a></li>
         <li><a href="#agents">Agents</a></li>
         <li><a href="#exit">Output and exit codes</a></li>
       </ul>
 
-      <h4>Over CDP</h4>
+      <h4>Over CDP and MCP</h4>
       <ul>
         <li><a href="#clients">Playwright, Puppeteer</a></li>
-        <li><a href="#ports">Ports</a></li>
-        <li><a href="#browser-domain">The Browser domain</a></li>
+        <li><a href="#port">One port</a></li>
         <li><a href="#mcp">MCP</a></li>
       </ul>
     </aside>
@@ -78,7 +79,8 @@
         <p class="eyebrow">Reference</p>
         <h1 style="font-size:clamp(30px,4.2vw,42px);margin-bottom:14px">Install, and every option</h1>
         <p class="lede" style="font-size:18px">How to get anoa onto each platform, and the
-        complete command line — every flag the browser takes, every command you can send it.</p>
+        complete command line — every flag the browser takes, every command you can send it.
+        This is anoa 2.0.0; coming from 0.x, read <a href="#upgrading">Upgrading from v1</a>.</p>
         <div class="note" style="margin-top:26px">
           <p>The binary carries this reference too. <code>anoa help</code> prints it grouped,
           <code>anoa help &lt;group&gt;</code> prints one section, and
@@ -89,51 +91,52 @@
 
       <!-- ── INSTALL ────────────────────────────────────────────────────── -->
 
+      <section id="script">
+        <h2>Install script — macOS and Linux</h2>
+<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh</pre>
+        <p style="margin-top:16px">It downloads the release for this machine, checks it against
+        the release's <code>SHA256SUMS</code> and puts the single <code>anoa</code> binary in
+        <code>~/.local/bin</code>. No root. Options go after <code>sh -s --</code>:</p>
+<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh -s -- --version v2.0.0 --prefix /opt/anoa</pre>
+        <table class="ref">
+          <thead><tr><th>Option</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>--version &lt;vX.Y.Z&gt;</code></td><td>Install this release. Default is the latest</td></tr>
+            <tr><td><code>--prefix &lt;dir&gt;</code></td><td>Install into <code>&lt;dir&gt;/bin</code>. Default <code>$HOME/.local</code></td></tr>
+            <tr><td><code>--uninstall</code></td><td>Remove <code>&lt;prefix&gt;/bin/anoa</code>, and a v1 bundle in <code>&lt;prefix&gt;/lib/anoa</code></td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:16px">It tells you when <code>~/.local/bin</code> is not on your
+        <code>PATH</code>, and when a v1 bundle is still installed next to it. v1's
+        <code>scripts/install-linux.sh</code> address still works and runs this script.</p>
+      </section>
+
       <section id="macos">
         <h2>macOS — Homebrew</h2>
-        <p>One universal build serves both Intel and Apple Silicon.</p>
-<pre class="term"><span class="p">$</span> brew tap porcupine-md/tap
-<span class="p">$</span> brew trust porcupine-md/tap
-<span class="p">$</span> brew install --cask anoa</pre>
-        <p style="margin-top:16px">It installs a single <code>anoa</code> shim on your
-        <code>PATH</code>. That one executable is the whole product — the terminal viewer is
-        its <code>terminal</code> subcommand, not a separate file. The app is Developer ID
-        signed and notarized, so it opens with no Gatekeeper warnings.</p>
+        <p>macOS 14 or later. One universal binary serves both Intel and Apple Silicon,
+        Developer ID signed and notarized.</p>
+<pre class="term"><span class="p">$</span> brew install --cask porcupine-md/tap/anoa</pre>
         <h3>Upgrading</h3>
-        <p><code>brew update</code> first, or the tap will not have seen the newest release.</p>
+        <p><code>brew update</code> first, or the tap will not have seen the newest release.
+        Upgrading from the v1 cask removes the old <code>anoa.app</code> and links the v2
+        binary in its place.</p>
 <pre class="term"><span class="p">$</span> brew update
 <span class="p">$</span> brew upgrade --cask anoa</pre>
       </section>
 
       <section id="linux">
         <h2>Linux</h2>
-
-        <h3>AppImage — recommended</h3>
-        <p>One file. Download it, make it executable, run it. No unpacking, no install,
-        no root.</p>
-<pre class="term"><span class="p">$</span> chmod +x anoa-x86_64.AppImage          <span class="c"># or anoa-aarch64.AppImage</span>
-<span class="p">$</span> ./anoa-x86_64.AppImage --headless --port 9222
-<span class="p">$</span> ./anoa-x86_64.AppImage open example.com</pre>
-        <p style="margin-top:16px">Built for <strong>x86_64</strong> and
-        <strong>aarch64</strong> against the same Qt, so both run on anything with
-        <strong>glibc 2.35 or newer</strong> — Ubuntu 22.04, Debian 12 and later, which is
-        what an ARM board usually runs. It carries its own FUSE, so it does not need the
-        <code>libfuse2</code> package Ubuntu dropped in 22.04.</p>
-        <p><a href="https://github.com/porcupine-md/anoa-browser/releases/latest">Download the latest release →</a></p>
-
-        <h3>Install script — no root</h3>
-        <p>Installs the portable bundle under your home directory and puts the launcher on
-        your <code>PATH</code>. Re-running it upgrades in place.</p>
-<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install-linux.sh | bash</pre>
-<pre class="term"><span class="o">~/.local/lib/anoa/     the unpacked bundle — self-contained, nothing system-wide
-~/.local/bin/anoa  ->  ../lib/anoa/anoa.sh</span></pre>
-        <p style="margin-top:16px">The symlink points at the <em>launcher</em>, never at the
-        raw binary: the launcher sets up the environment the bundled libraries need. It tells
-        you if <code>~/.local/bin</code> is not on your <code>PATH</code>.</p>
-
-        <h3>Homebrew on Linux</h3>
-<pre class="term"><span class="p">$</span> brew tap porcupine-md/tap
-<span class="p">$</span> brew install anoa</pre>
+        <p>x86_64 and aarch64, glibc 2.35 or newer — Debian 12, Ubuntu 22.04 and later. anoa
+        uses the system's WebKitGTK, so install it first:</p>
+<pre class="term"><span class="p">$</span> sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0      <span class="c"># Debian, Ubuntu</span>
+<span class="p">$</span> sudo dnf install webkit2gtk4.1 gtk3                  <span class="c"># Fedora</span>
+<span class="p">$</span> sudo pacman -S --needed webkit2gtk-4.1 gtk3          <span class="c"># Arch</span></pre>
+        <p style="margin-top:16px"><code>--headless</code> on a machine with no display also needs
+        <code>xvfb</code>: anoa starts its own private Xvfb, so there is no
+        <code>xvfb-run</code> to wrap it in. Then use the <a href="#script">install script</a>, or
+        unpack <code>anoa-linux-x86_64.tar.gz</code> / <code>anoa-linux-aarch64.tar.gz</code> from
+        the <a href="https://github.com/porcupine-md/anoa-browser/releases/latest">latest
+        release</a> anywhere on your <code>PATH</code>.</p>
       </section>
 
       <section id="nix">
@@ -146,7 +149,6 @@
           <p>Or per command, changing nothing:
           <code>--extra-experimental-features "nix-command flakes"</code>.</p>
         </div>
-        <p style="margin-top:20px">Then this needs nothing else installed beforehand:</p>
 <pre class="term"><span class="p">$</span> nix run github:porcupine-md/anoa-browser -- --headless --port 9222
 <span class="p">$</span> nix run github:porcupine-md/anoa-browser -- open example.com</pre>
         <p style="margin-top:16px">Or install it into a profile:</p>
@@ -157,79 +159,94 @@ inputs.anoa.url = <b>"github:porcupine-md/anoa-browser"</b>;
 
 <span class="c"># then, in a module or a devShell</span>
 environment.systemPackages = [ inputs.anoa.packages.${system}.anoa ];</pre>
-        <p style="margin-top:16px"><code>nix develop</code> gives a shell with Qt, CMake, Node
-        and Python — everything the build and the test suites want.</p>
-        <p>Driving a remote box over SSH, note that a single-user Nix install puts
-        <code>nix</code> on your <code>PATH</code> through
-        <code>~/.nix-profile/etc/profile.d/nix.sh</code>, which a <em>non-interactive</em>
-        <code>ssh host 'command'</code> never sources. Use the full path,
-        <code>~/.nix-profile/bin/nix</code>, or source that script first.</p>
-        <div class="note">
-          <p>Built for <code>x86_64-linux</code>, <code>aarch64-linux</code> and
-          <code>aarch64-darwin</code>. <strong>Intel Macs are missing</strong> because nixpkgs
-          does not build <code>qt6.qtwebengine</code> for <code>x86_64-darwin</code> — the
-          Homebrew cask is universal and covers them.</p>
-        </div>
+        <p style="margin-top:16px">Built for <code>x86_64-linux</code>, <code>aarch64-linux</code>,
+        <code>aarch64-darwin</code> and <code>x86_64-darwin</code>. <code>nix develop</code> gives a
+        shell with everything the build and the test suites want.</p>
       </section>
 
       <section id="windows">
         <h2>Windows</h2>
         <p>Download <code>anoa-windows-x86_64.zip</code> from the releases page, unzip it, and
-        run <code>anoa.exe</code>.</p>
+        run <code>anoa.exe</code>. It needs the WebView2 Runtime, which Windows 11 includes.</p>
 <pre class="term"><span class="p">&gt;</span> anoa.exe --headless --port 9222
 <span class="p">&gt;</span> anoa.exe open example.com</pre>
         <div class="note">
-          <p><strong>Everything works except <code>anoa terminal</code>.</strong> The terminal
-          viewer needs termios and <code>select()</code> on stdin, which have no MSVC
-          equivalent, so those sources are left out of the Windows build entirely and the
-          binary reports the unsupported platform if you ask for them.</p>
+          <p><strong>Not there yet on Windows:</strong> <code>anoa terminal</code> and
+          <code>handoff</code>. WebView2 is Chromium, so CDP there is Chromium's own, served
+          behind anoa's endpoint.</p>
         </div>
       </section>
 
       <section id="container">
         <h2>Container</h2>
 <pre class="term"><span class="p">$</span> docker run -d --name anoa -p 9222:9222 ghcr.io/porcupine-md/anoa-browser
-<span class="p">$</span> docker exec anoa anoa open example.com
-<span class="p">$</span> docker exec anoa anoa snapshot -i
-<span class="p">$</span> docker exec anoa anoa click @e1</pre>
-        <p style="margin-top:16px">Publish <code>9224</code> as well if a CDP client outside
-        the container needs to attach — that is where the WebSocket ends up. See
-        <a href="#reaching">the port layout</a>.</p>
-      </section>
-
-      <section id="e2b">
-        <h2>E2B sandbox</h2>
-        <p>A browser that is not your machine. <a href="https://e2b.dev">E2B</a> boots a
-        Firecracker microVM from a template in about a second and publishes every port
-        inside it at its own https URL — so an agent anywhere drives a Chromium that
-        belongs to nobody else and disappears with the sandbox.</p>
-<pre class="term"><span class="c"># E2B builds the template itself: no Docker, no registry, about 90 seconds</span>
-<span class="p">$</span> cd integrations/e2b &amp;&amp; npm install
-<span class="p">$</span> node --env-file=.env template.js</pre>
-<pre class="term"><span class="c">// then one sandbox at a time</span>
-const sandbox = await Sandbox.create('anoa', { timeoutMs: 300_000 });
-const anoa = await startAnoa(sandbox);
-
-anoa.mcpUrl;  <span class="c">// https://9222-&lt;id&gt;.e2b.app/mcp</span>
-anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/…?token=…</span></pre>
-        <p style="margin-top:16px">The template installs the same release tarball every
-        other channel installs, so a sandbox runs the binary you would have run. <a href="#mcp">MCP</a>,
-        the render endpoints, CDP for <a href="#clients">Puppeteer and Playwright</a>, and the
-        CLI inside the sandbox all work there.</p>
-        <p>A sandbox URL is on the public internet — unguessable is all it is — so the browser
-        is always started behind <code>--auth-token</code>. Ports, costs, lifetime and
-        troubleshooting are in
-        <a href="https://github.com/porcupine-md/anoa-browser/blob/master/docs/E2B.md">docs/E2B.md</a>.</p>
+<span class="p">$</span> docker logs anoa
+<span class="p">$</span> docker exec anoa anoa open example.com --token &lt;token&gt;
+<span class="p">$</span> docker exec anoa anoa snapshot -i --token &lt;token&gt;</pre>
+        <p style="margin-top:16px">The image (<code>linux/amd64</code> and <code>linux/arm64</code>)
+        runs <code>anoa --headless --port 9222 --bind 0.0.0.0 --auth-token auto</code> as a non-root
+        user. Listening beyond the container, it always has a token: a new one each start, printed
+        in <code>docker logs</code> with ready <code>/view</code> and <code>/mcp</code> links. Pass
+        your own arguments, with <code>--auth-token &lt;secret&gt;</code>, to pin one. Only
+        <code>9222</code> needs publishing.</p>
       </section>
 
       <section id="source">
         <h2>From source</h2>
-        <p>Prebuilt packages are above; building it yourself needs Qt 6.4 or newer with the
-        WebEngine modules, and CMake. Prerequisites, targets, architecture and the release
-        process are in
+        <p>C++20 and CMake; on Linux the WebKitGTK 4.1 and GTK 3 development packages, on macOS
+        the Xcode command line tools, on Windows Visual Studio 2022. Dependencies per OS, universal
+        macOS builds and the test suites are in
         <a href="https://github.com/porcupine-md/anoa-browser/blob/master/docs/BUILDING.md">docs/BUILDING.md</a>.</p>
-<pre class="term"><span class="p">$</span> cmake -B build -DCMAKE_BUILD_TYPE=Release
+<pre class="term"><span class="p">$</span> cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 <span class="p">$</span> cmake --build build -j</pre>
+      </section>
+
+      <section id="upgrading">
+        <h2>Upgrading from v1</h2>
+        <p>v2 replaces the Qt/Chromium browser of 0.x (last release 0.19.1) with a single binary
+        on the system's engine. Most scripts and MCP configs keep working.</p>
+        <h3>The same</h3>
+        <ul>
+          <li>The binary is <code>anoa</code>, the default port is 9222; <code>--port</code>,
+          <code>--headless</code>, <code>--auth-token</code>.</li>
+          <li>The agent verbs, their flags, output and exit codes.</li>
+          <li><code>POST /mcp</code> and the <code>browser_*</code> tools: all 30 v1 tool names
+          exist.</li>
+          <li><code>/setup</code>; <code>--config</code> (JSON or INI, same keys);
+          <code>--profile</code>, <code>--profile-dir</code>, <code>--ephemeral</code>,
+          <code>--proxy</code>, <code>--proxy-bypass</code>, <code>--width</code>,
+          <code>--height</code>, <code>--download-dir</code>, <code>--embed-origin</code>.</li>
+          <li><code>anoa terminal</code>, including <code>--term-host</code>,
+          <code>--term-port</code> and <code>--term-token</code>.</li>
+        </ul>
+        <h3>What changed</h3>
+        <ul>
+          <li><strong>Engine.</strong> WebKit on macOS and Linux, with CDP emulated: sites see
+          WebKit, not Chrome, and some CDP domains are partial. WebView2 (Chromium) on Windows.</li>
+          <li><strong>One port.</strong> v1 used N, N+1 and N+2; v2 serves CDP, MCP and the viewer
+          on N. A client that dialed N+2 for CDP must use N.</li>
+          <li><strong>Live view.</strong> <code>/render</code> redirects to <code>/view</code>. The
+          <code>/render/*</code> endpoints and <code>stream.mjpeg</code> answer 410: use the CLI or
+          MCP.</li>
+          <li><strong>MCP over stdio</strong> as well: <code>anoa mcp</code>.</li>
+          <li><strong>Data.</strong> v2 keeps its own (<code>~/.local/share/anoa/v2</code> on Linux,
+          <code>%LOCALAPPDATA%\anoa\v2</code> on Windows, WebKit's store on macOS). v1 profiles are
+          not migrated; <a href="#import">import cookies</a> from your browser instead.</li>
+          <li>Config file errors exit with 2 (v1: 1). The default viewport is 1280×800 (v1: 1280×720).</li>
+        </ul>
+        <h3>What's gone</h3>
+        <ul>
+          <li>Chrome extensions: <code>--extension</code> exits with 2.</li>
+          <li><code>--no-sandbox</code> and <code>--max-renderers</code> are accepted and do nothing.</li>
+          <li>The AppImage, the Homebrew Linux formula (left at 0.19.1), the OBS packages and the E2B
+          template are not shipped for v2.</li>
+        </ul>
+        <div class="note">
+          <p><strong>Staying on v1:</strong> the code is on the
+          <a href="https://github.com/porcupine-md/anoa-browser/tree/v1"><code>v1</code> branch</a>,
+          and the <a href="https://github.com/porcupine-md/anoa-browser/releases/tag/v0.19.1">v0.19.1
+          release</a> keeps its assets.</p>
+        </div>
       </section>
 
       <!-- ── RUNNING ────────────────────────────────────────────────────── -->
@@ -244,33 +261,31 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
         <table class="ref">
           <thead><tr><th>Option</th><th>What it does</th></tr></thead>
           <tbody>
-            <tr><td><code>-p, --port &lt;n&gt;</code></td><td>CDP port, default 9222. Also uses <code>n+1</code> and <code>n+2</code> — see <a href="#reaching">the port layout</a></td></tr>
-            <tr><td><code>--headless</code></td><td>No window, and no display server needed</td></tr>
-            <tr><td><code>--no-sandbox</code></td><td>Disable the Chromium sandbox. Usually needed inside containers</td></tr>
-            <tr><td><code>--width &lt;px&gt;</code><br><code>--height &lt;px&gt;</code></td><td>Viewport size, default 1280×720</td></tr>
-            <tr><td><code>--profile &lt;name&gt;</code></td><td>A named profile with its own cookies and storage</td></tr>
-            <tr><td><code>--profile-dir &lt;dir&gt;</code></td><td>Where profiles live</td></tr>
-            <tr><td><code>--ephemeral</code></td><td>Keep nothing: no cookies, no storage, gone when the process ends</td></tr>
-            <tr><td><code>--download-dir &lt;dir&gt;</code></td><td>Where downloads are saved. Default is the platform's Downloads folder</td></tr>
-            <tr><td><code>--proxy &lt;url&gt;</code></td><td><code>host:port</code> or <code>scheme://host:port</code> — <code>http</code>, <code>https</code>, <code>socks5</code>, <code>socks4</code>. Credentials go in the URL. See <a href="#proxy">Going through a proxy</a></td></tr>
-            <tr><td><code>--proxy-bypass &lt;list&gt;</code></td><td>Hosts that skip the proxy, comma separated</td></tr>
-            <tr><td><code>--max-renderers &lt;n&gt;</code></td><td>Cap Chromium renderer processes. Chromium gives each tab its own, which is where the memory goes; fewer processes is less memory and less parallelism — see <a href="#memory">Memory with many tabs</a></td></tr>
-            <tr><td><code>--extension &lt;path&gt;</code></td><td>Load an unpacked Chromium extension (manifest v2). Repeatable</td></tr>
-            <tr><td><code>--auth-token &lt;secret&gt;</code></td><td>Require this bearer token on CDP and on the HTTP endpoints</td></tr>
-            <tr><td><code>--embed-origin &lt;origin&gt;</code></td><td>Let this origin put the live view at <code>/render</code> in an iframe, and read the JSON endpoints. Repeatable; <code>'*'</code> allows any. Default is same-origin only</td></tr>
-            <tr><td><code>--config &lt;file&gt;</code></td><td>A JSON or INI file of the options above</td></tr>
+            <tr><td><code>--headless</code></td><td>No window, no Dock icon, never steals focus</td></tr>
+            <tr><td><code>-p, --port &lt;n&gt;</code></td><td>CDP, MCP and <code>/view</code> port, default 9222. Alias: <code>--remote-debugging-port</code></td></tr>
+            <tr><td><code>--auth-token &lt;secret|auto&gt;</code></td><td>Require this token on every door (CDP, MCP, the viewer); <code>auto</code> makes one. The startup output shows where to use it</td></tr>
+            <tr><td><code>--bind &lt;addr&gt;</code></td><td>Listen on this address, default 127.0.0.1. Beyond this machine a token is always required (one is made if missing)</td></tr>
+            <tr><td><code>--quiet</code></td><td>No startup banner (the <code>DevTools listening</code> line stays)</td></tr>
+            <tr><td><code>--user-data-dir &lt;dir&gt;</code><br><code>--profile-dir &lt;dir&gt;</code></td><td>Keep the default profile somewhere else</td></tr>
+            <tr><td><code>--profile &lt;name&gt;</code></td><td>A named profile, created on first use</td></tr>
+            <tr><td><code>--ephemeral</code></td><td>Write nothing to disk: cookies and storage go with the browser</td></tr>
+            <tr><td><code>--proxy &lt;url&gt;</code></td><td>Route through a proxy — see <a href="#proxy">Proxy</a></td></tr>
+            <tr><td><code>--proxy-bypass &lt;host,…&gt;</code></td><td>Hosts that skip the proxy (<code>*.internal</code> works)</td></tr>
+            <tr><td><code>--width &lt;px&gt;</code><br><code>--height &lt;px&gt;</code></td><td>The first window's viewport, default 1280×800</td></tr>
+            <tr><td><code>--download-dir &lt;dir&gt;</code></td><td>Where downloads go, default <code>~/Downloads</code></td></tr>
+            <tr><td><code>--config &lt;file&gt;</code></td><td>anoa v1's JSON or INI config file: <code>port</code>, <code>headless</code>, <code>authToken</code>, <code>profileDir</code>, <code>profileName</code>, <code>width</code>, <code>height</code>, <code>proxy</code>, <code>proxyBypass</code>, <code>ephemeral</code>, <code>downloadDir</code>. The command line wins</td></tr>
+            <tr><td><code>--import &lt;browser&gt;[:&lt;profile&gt;]</code></td><td>Start with that browser's cookies — see <a href="#import">Cookie import</a></td></tr>
+            <tr><td><code>--remote-allow-origins &lt;o,…|*&gt;</code><br><code>--embed-origin &lt;o&gt;</code></td><td>Allow requests from web pages that send these <code>Origin</code>s</td></tr>
+            <tr><td><code>--no-sandbox</code>, <code>--max-renderers &lt;n&gt;</code></td><td>Accepted from anoa v1, no effect</td></tr>
             <tr><td><code>-v, --version</code></td><td>Print the version and exit</td></tr>
           </tbody>
         </table>
 
         <div class="note">
-          <p><strong>The live view forwards keystrokes, not just pixels.</strong> A page that
-          can frame it can watch a logged-in session and act inside it, which is why
-          <code>--embed-origin</code> exists and why the default refuses every origin but its
-          own.</p>
-          <p>Note too that <code>--auth-token</code> is off by default, and the
-          <code>/render/*</code> endpoints carry no origin check of their own. On a shared or
-          untrusted machine, set a token.</p>
+          <p><strong>From another machine, prefer an SSH tunnel:</strong>
+          <code>ssh -L 9222:127.0.0.1:9222 &lt;host&gt;</code>, then use the local links. anoa
+          speaks plain HTTP; put a TLS proxy in front of <code>--bind 0.0.0.0</code> for anything
+          beyond a trusted network.</p>
         </div>
       </section>
 
@@ -283,28 +298,16 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
           <tbody>
             <tr><td><code>--port &lt;n&gt;</code></td><td>Where it is listening, default 9222</td></tr>
             <tr><td><code>--host &lt;h&gt;</code></td><td>Which host, default 127.0.0.1</td></tr>
-            <tr><td><code>--token &lt;secret&gt;</code></td><td>Its bearer token, if it demands one</td></tr>
-            <tr><td><code>--tab &lt;id&gt;</code></td><td>Which tab to act on. Default is the active one</td></tr>
-          </tbody>
-        </table>
-
-        <h3>The port layout</h3>
-        <p>One number gives three ports.</p>
-        <table class="ref">
-          <thead><tr><th>Port</th><th>What listens there</th></tr></thead>
-          <tbody>
-            <tr><td><code>9222</code></td><td>Discovery (<code>/json</code>, <code>/json/version</code>, <code>/json/list</code>) and the <code>/render/*</code> endpoints. This is what you point a client at</td></tr>
-            <tr><td><code>9223</code></td><td>Chromium's own debugging port, kept internal. It also serves the DevTools frontend</td></tr>
-            <tr><td><code>9224</code></td><td>The CDP proxy. The WebSocket a client is handed lands here — it multiplexes sessions and checks the token</td></tr>
+            <tr><td><code>--token &lt;secret&gt;</code></td><td>Its bearer token, if it demands one. Or <code>$ANOA_TOKEN</code></td></tr>
+            <tr><td><code>--tab &lt;id|name&gt;</code></td><td>Which tab to act on. Default is the active one</td></tr>
           </tbody>
         </table>
       </section>
 
       <section id="sessions">
         <h2>Sessions and profiles</h2>
-        <p>Cookies and logins are kept between runs, in a profile named <code>default</code>
-        under your platform's application data directory. A browser that forgot every login
-        would not be one you could drive across separate commands.</p>
+        <p>Cookies and logins are kept between runs. A browser that forgot every login would not
+        be one you could drive across separate commands.</p>
 <pre class="term"><span class="c"># its own cookie jar and storage, kept on disk</span>
 <span class="p">$</span> anoa --headless --profile work
 
@@ -313,9 +316,10 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 
 <span class="c"># keep nothing at all</span>
 <span class="p">$</span> anoa --headless --ephemeral</pre>
-        <p style="margin-top:16px">Tabs share one jar unless asked otherwise, which is what
-        makes two logins to the same site possible at once — see
-        <code>tab new --profile</code> and <code>--isolated</code> below.</p>
+        <p style="margin-top:16px">The data lives in <code>~/.local/share/anoa/v2</code> on Linux
+        and <code>%LOCALAPPDATA%\anoa\v2</code> on Windows; on macOS WKWebView keeps it, one store
+        per profile. Tabs share one jar unless asked otherwise — see <code>tab new --profile</code>
+        and <code>--isolated</code> below.</p>
       </section>
 
       <section id="proxy">
@@ -329,93 +333,82 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
         <p style="margin-top:16px"><code>--proxy</code> takes <code>host:port</code> or
         <code>scheme://host:port</code>, where the scheme is <code>http</code>,
         <code>https</code>, <code>socks5</code> or <code>socks4</code>; a bare host gets
-        <code>http://</code>. Anything else is refused at startup rather than accepted and
-        then failing every request with a message that blames the site.</p>
-        <p>Credentials go in the URL. Chromium's own <code>--proxy-server</code> takes none,
-        so anoa passes it the origin and answers the proxy's authentication challenge itself
-        — without that a password-protected proxy simply hangs, and nothing in the page says
-        a password was wanted.</p>
-        <div class="note">
-          <p><strong>There is no per-tab proxy.</strong> Chromium keeps proxy settings per
-          process and Qt exposes no way to vary them per page — there is no proxy API on
-          <code>QWebEngineProfile</code> at all. Two proxies means two browsers on two ports,
-          addressed with <code>--port</code>.</p>
-        </div>
+        <code>http://</code>. Credentials go in the URL. Anything the engine cannot do is refused
+        at startup:</p>
+        <ul>
+          <li>macOS (WKWebView): no <code>socks4://</code>.</li>
+          <li>Windows (WebView2): no credentials in the URL; use a proxy that needs none.</li>
+        </ul>
       </section>
 
-      <section id="memory">
-        <h2>Memory with many tabs</h2>
-        <p>Chromium gives every tab its own renderer process, and that is where the memory
-        goes. Measured on one machine, nine tabs against one, same page in each:</p>
+      <section id="import">
+        <h2>Cookie import</h2>
+        <p>Carry the sessions you already have into anoa, so sites stay signed in. The source
+        store is read from a copy and never written.</p>
+<pre class="term"><span class="p">$</span> anoa cookies import firefox                       <span class="o">into the running browser</span>
+<span class="p">$</span> anoa cookies import chrome --from-profile "Profile 1"
+<span class="p">$</span> anoa cookies import edge --domain github.com      <span class="o">that domain and its subdomains</span>
+<span class="p">$</span> anoa --headless --import chrome                   <span class="o">at launch</span></pre>
         <table class="ref">
-          <thead><tr><th>Setting</th><th>Renderers</th><th>Renderer memory</th><th>Nine tabs computing at once</th></tr></thead>
+          <thead><tr><th>Browser</th><th>Linux</th><th>macOS</th><th>Windows</th></tr></thead>
           <tbody>
-            <tr><td>default</td><td>9</td><td>1031 MB</td><td>469 ms</td></tr>
-            <tr><td><code>--max-renderers 4</code></td><td>4</td><td>468 MB</td><td>1061 ms</td></tr>
-            <tr><td><code>--max-renderers 3</code></td><td>3</td><td>355 MB</td><td>—</td></tr>
-            <tr><td><code>--process-per-site</code> (see below)</td><td>1–2</td><td>130 MB</td><td>2921 ms</td></tr>
+            <tr><td>Firefox</td><td>yes</td><td>yes</td><td>yes</td></tr>
+            <tr><td>Chrome, Chromium, Edge, Brave</td><td><code>v10</code>; <code>v11</code> with the key from the Secret Service (<code>secret-tool</code>). KWallet is not supported</td><td>yes, after one Keychain prompt</td><td><code>v10</code> only: Chrome 127+ app-bound (<code>v20</code>) cookies are refused</td></tr>
+            <tr><td>Safari</td><td>—</td><td>yes; the terminal app needs Full Disk Access</td><td>—</td></tr>
           </tbody>
         </table>
-        <p style="margin-top:18px">One tab on its own was 117 MB of renderer, so the growth is
-        almost entirely per-tab renderer processes rather than anything in the browser process,
-        which moved only 156 → 255 MB across the same range.</p>
         <div class="note">
-          <p><strong>This is a trade, not a free win.</strong> Tabs that share a process share
-          one main thread, so work that ran in parallel starts queueing — the last column is
-          nine tabs each running the same CPU-bound loop, started at the same instant. Four
-          processes for nine tabs cost 2.3× the wall time, which is the ratio you would
-          predict.</p>
-          <p>It costs nothing when tabs are idle or driven one at a time, and a great deal when
-          they all work at once. Pick the number from how your tabs behave, not from the memory
-          column alone.</p>
+          <p>On Windows, <strong>close the source browser first</strong>: it keeps its cookie
+          database locked while it runs. <code>--import</code> on Windows also needs
+          <code>--port</code>, because the cookies go in through the CDP endpoint.</p>
+          <p>Cookies that are skipped — expired, undecryptable, refused — are counted, with each
+          reason printed once. MCP: <code>browser_cookies_import</code>.</p>
         </div>
-        <h3>Going further</h3>
-        <p>Chromium's own flags pass through, so the more aggressive setting is available
-        without a dedicated option. <code>--process-per-site</code> puts every tab of the same
-        site in one process:</p>
-<pre class="term"><span class="p">$</span> QTWEBENGINE_CHROMIUM_FLAGS=--process-per-site anoa --headless --port 9222</pre>
-        <p style="margin-top:16px">Cross-site isolation survives it — tabs on different sites
-        still get different processes — but same-site parallelism does not, which is the 2921 ms
-        above.</p>
       </section>
 
       <section id="terminal-opts">
         <h2>Terminal viewer</h2>
-        <p><code>anoa terminal</code> renders the live page in your terminal and forwards your
-        clicks, scrolls and typing back to it. These options are CLI-only — they are never
-        read from a config file — and they are named apart from <code>--port</code> and
-        <code>--auth-token</code> so no flag changes meaning between modes.</p>
+        <p><code>anoa terminal [url]</code> (also <code>term</code>, <code>t</code>) draws the live
+        page in your terminal and sends clicks, wheel, typing and keys back to it. With nothing
+        listening on the port it becomes the browser — headless, serving CDP, MCP and
+        <code>/view</code> on that port until the terminal quits. macOS and Linux.</p>
         <table class="ref">
           <thead><tr><th>Option</th><th>What it does</th></tr></thead>
           <tbody>
-            <tr><td><code>--term-host &lt;host&gt;</code></td><td>Host of the anoa to view, default 127.0.0.1</td></tr>
-            <tr><td><code>--term-port &lt;n&gt;</code></td><td>Port of the anoa to view, default 9222</td></tr>
-            <tr><td><code>--term-token &lt;secret&gt;</code></td><td>Bearer token for the viewed endpoint</td></tr>
-            <tr><td><code>--cdp &lt;url&gt;</code></td><td>Attach to any external CDP endpoint instead — <code>http://</code>, <code>https://</code> or <code>ws://</code></td></tr>
-            <tr><td><code>--fps &lt;n&gt;</code></td><td>Refresh rate, 1–120, default 30</td></tr>
-            <tr><td><code>--gfx &lt;mode&gt;</code></td><td><code>auto</code> · <code>halfblock</code> · <code>iterm</code> · <code>kitty</code></td></tr>
+            <tr><td><code>-p, --port &lt;n&gt;</code><br><code>--host &lt;h&gt;</code></td><td>The browser to show, default 127.0.0.1:9222. v1's <code>--term-port</code>, <code>--term-host</code> work too</td></tr>
+            <tr><td><code>--token &lt;secret&gt;</code></td><td>The browser's token (or <code>$ANOA_TOKEN</code>). v1: <code>--term-token</code></td></tr>
+            <tr><td><code>--auth-token &lt;secret|auto&gt;</code></td><td>The token to require when this command is the browser</td></tr>
+            <tr><td><code>--cdp &lt;url&gt;</code></td><td>Any CDP endpoint instead: <code>http://host:port</code> (first page) or <code>ws://…/devtools/page/&lt;id&gt;</code></td></tr>
+            <tr><td><code>--gfx &lt;mode&gt;</code></td><td><code>auto</code> · <code>halfblock</code> (truecolor, everywhere) · <code>iterm</code> (iTerm2, WezTerm) · <code>kitty</code> (kitty, Ghostty)</td></tr>
+            <tr><td><code>--fps &lt;n&gt;</code></td><td>At most n frames a second, default 30</td></tr>
+            <tr><td><code>--tab &lt;id|name&gt;</code></td><td>Start on this tab</td></tr>
+            <tr><td><code>--fit</code> / <code>--no-fit</code></td><td>Shape the page to the terminal (default: on when this command is the browser, off when attached)</td></tr>
+            <tr><td><code>--headed</code></td><td>When this command is the browser, also show its window; the browser options apply then too</td></tr>
           </tbody>
         </table>
-        <p style="margin-top:18px">Given no target at all, <code>anoa terminal</code> attaches
-        to a browser already on 9222, and hosts its own only when there is none.</p>
+        <p style="margin-top:18px">Keys: <kbd>Ctrl-L</kbd> address · <kbd>Ctrl-R</kbd> reload ·
+        <kbd>Alt-←/→</kbd> back/forward · <kbd>Ctrl-N</kbd> next tab · <kbd>Ctrl-B</kbd> status bar ·
+        <kbd>Ctrl-G</kbd> server links · <kbd>Ctrl-D</kbd>/<kbd>Ctrl-X</kbd> finish/cancel a handoff ·
+        <kbd>Ctrl-Q</kbd> or <kbd>Ctrl-C</kbd> quit. Image modes inside tmux need tmux 3.4+ with
+        <code>allow-passthrough</code>.</p>
       </section>
 
       <!-- ── COMMANDS ───────────────────────────────────────────────────── -->
 
       <section id="tabs">
         <h2>Tabs</h2>
-<pre class="term"><span class="p">$</span> anoa tab new [url]                <span class="o">open a tab, print its id</span>
+<pre class="term"><span class="p">$</span> anoa tab new [url]                <span class="o">open a tab, wait for it to load, print its id</span>
       --name &lt;name&gt;               <span class="o">call it something; --tab takes it after</span>
-      --profile &lt;name&gt;            <span class="o">give it its own persistent cookies</span>
+      --profile &lt;name&gt;            <span class="o">its own persistent cookies and storage</span>
       --isolated                  <span class="o">a throwaway jar, gone with the tab</span>
 <span class="p">$</span> anoa tab list                     <span class="o">every tab; * marks the active one</span>
 <span class="p">$</span> anoa tab select &lt;id&gt;              <span class="o">make a tab the active one</span>
 <span class="p">$</span> anoa tab close &lt;id&gt;               <span class="o">close it (the last one cannot be closed)</span></pre>
-        <p style="margin-top:16px"><code>--tab</code> takes an id or a name, so
-        <code>--tab search</code> and <code>--tab t2</code> can be the same tab. A name is an
-        alias; the id keeps working. Every other command takes <code>--tab</code> and acts on
-        the active tab without it, so <code>anoa --tab t2 get text</code> reads tab 2 while
-        tab 1 carries on with its own work.</p>
+        <p style="margin-top:16px"><code>--tab</code> takes an id (<code>t1</code>,
+        <code>t2</code>, …) or a name. Every other command takes <code>--tab</code> and acts on the
+        active tab without it, so <code>anoa --tab t2 get text</code> reads tab 2 while tab 1
+        carries on with its own work. Refs never cross tabs: snapshot the tab you are about to act
+        on.</p>
       </section>
 
       <section id="navigate">
@@ -429,22 +422,15 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <span class="p">$</span> anoa wait --url "&lt;fragment&gt;"      <span class="o">wait for the url to contain something</span>
 <span class="p">$</span> anoa wait --fn "&lt;js&gt;"             <span class="o">wait for a JS expression to be truthy</span>
 <span class="p">$</span> anoa wait &lt;css&gt; --state hidden    <span class="o">wait for an element to go away</span>
-<span class="p">$</span> anoa wait --network-idle          <span class="o">fetch/XHR quiet (default 500ms)</span>
-      --network-idle-ms &lt;n&gt;       <span class="o">how long quiet counts as quiet</span>
-<span class="p">$</span> anoa wait --download              <span class="o">every download has finished</span>
+<span class="p">$</span> anoa wait --network-idle          <span class="o">fetch/XHR quiet</span>
+      --network-idle-ms &lt;n&gt;       <span class="o">how long quiet counts as quiet (default 500)</span>
+<span class="p">$</span> anoa wait --download              <span class="o">wait for downloads to finish</span>
       --timeout &lt;ms&gt;              <span class="o">give up after this long (default 15000)</span></pre>
         <p style="margin-top:16px">A bare argument is read as a duration when it is a number
         and as a selector otherwise, so <code>anoa wait 500</code> and
-        <code>anoa wait "#results"</code> both do what they look like.</p>
-        <div class="note">
-          <p><strong><code>--network-idle</code> is the one for a single-page app.</strong>
-          <code>--load</code> is about the document, and in an app where the document never
-          reloads it returns at once. Idle means nothing outstanding and nothing finished in
-          the last N milliseconds — measured against a deliberately slow endpoint, a 1.2 s
-          request plus a 500 ms window returned in 1.79 s.</p>
-          <p>Waiting for nothing is not an error in either of the new waits: a page that made
-          no request is already idle, and blocking to the timeout would only hide that.</p>
-        </div>
+        <code>anoa wait "#results"</code> both do what they look like.
+        <code>--network-idle</code> is the one for a single-page app, where <code>--load</code>
+        returns at once because the document never reloads.</p>
       </section>
 
       <section id="inspect">
@@ -459,14 +445,11 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <span class="p">$</span> anoa get html &lt;target&gt;            <span class="o">outer HTML</span>
 <span class="p">$</span> anoa get value &lt;target&gt;           <span class="o">current form value</span>
 <span class="p">$</span> anoa get attr &lt;target&gt; &lt;name&gt;     <span class="o">one attribute</span>
+<span class="p">$</span> anoa get title | url              <span class="o">the page title or address</span>
 <span class="p">$</span> anoa eval &lt;js&gt;                    <span class="o">evaluate an expression in the page</span>
 <span class="p">$</span> anoa status                       <span class="o">what the browser is attached to right now</span></pre>
         <p style="margin-top:16px"><code>&lt;target&gt;</code> is a ref from a snapshot
-        (<code>@e2</code>) or any CSS selector. <code>snapshot</code> prints refs first,
-        because the ref is what the next command needs:</p>
-<pre class="term"><span class="o">  @e1   link       Documentation
-  @e3   textbox    Search  [required]
-  @e7   button     Sign in</span></pre>
+        (<code>@e2</code>) or any CSS selector.</p>
       </section>
 
       <section id="interact">
@@ -474,63 +457,39 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <pre class="term"><span class="p">$</span> anoa click &lt;target&gt;               <span class="o">click, hit-tested — fails if something covers it</span>
 <span class="p">$</span> anoa fill &lt;target&gt; &lt;text&gt;         <span class="o">set a field's value, fire input/change</span>
 <span class="p">$</span> anoa type &lt;text&gt;                  <span class="o">type into whatever has focus</span>
-<span class="p">$</span> anoa upload &lt;target&gt; &lt;file...&gt;    <span class="o">put files into a file input</span>
+<span class="p">$</span> anoa upload &lt;target&gt; &lt;file…&gt;      <span class="o">put files into a file input</span>
 <span class="p">$</span> anoa press &lt;key&gt;                  <span class="o">Enter, Tab, Escape, ArrowDown, …</span>
 <span class="p">$</span> anoa scroll [--up] [--by &lt;px&gt;]    <span class="o">scroll the page</span>
 <span class="p">$</span> anoa scroll --top | --bottom      <span class="o">jump to either end</span>
 <span class="p">$</span> anoa mouse move &lt;x&gt; &lt;y&gt;           <span class="o">move the pointer</span>
 <span class="p">$</span> anoa mouse down | up [x] [y]      <span class="o">press or release, for drags</span>
 <span class="p">$</span> anoa mouse wheel &lt;dy&gt; [x] [y]     <span class="o">wheel at a position</span></pre>
-        <div class="note">
-          <p><strong>Clicks are hit-tested.</strong> A button underneath a consent banner is
-          reported rather than clicked through, so you find out the click did not land instead
-          of finding out later.</p>
-        </div>
       </section>
 
       <section id="batches">
         <h2>Batches — many commands, one connection</h2>
-        <p>Every command is its own process and its own connection, about 130 ms of it before
-        the page does anything. <code>exec</code> pays that once for a whole batch.</p>
+        <p>Every command is its own process and its own connection. <code>exec</code> pays that
+        once for a whole batch.</p>
 <pre class="term"><span class="p">$</span> printf 'open example.com\nwait --selector h1\nget text h1\n' | anoa exec -
 <span class="p">$</span> anoa exec steps.txt</pre>
-        <table class="ref">
-          <thead><tr><th>Measured, twenty commands</th><th>Time</th></tr></thead>
-          <tbody>
-            <tr><td>as one batch</td><td><strong>0.16 s</strong></td></tr>
-            <tr><td>as twenty processes</td><td>2.71 s</td></tr>
-          </tbody>
-        </table>
-        <p style="margin-top:18px">Blank lines and <code>#</code> comments are skipped, quotes
-        group arguments, and the batch stops at the first command that fails, naming the line
-        — step five almost always depends on step four, and running the rest produces errors
-        that point at the wrong place.</p>
-        <div class="note">
-          <p><strong>One batch drives one tab.</strong> <code>--tab</code> goes on
-          <code>exec</code> itself; a <code>--tab</code> on a line inside is refused rather
-          than ignored, because honouring it would mean re-attaching — the cost this command
-          exists to avoid.</p>
-        </div>
+        <p style="margin-top:16px">Blank lines and <code>#</code> comments are skipped, quotes
+        group arguments, and the batch stops at the first command that fails, naming the line.
+        One batch drives one tab: <code>--tab</code> goes on <code>exec</code> itself, and a
+        <code>--tab</code> on a line inside is refused.</p>
       </section>
 
       <section id="downloads">
         <h2>Downloads</h2>
-        <p>A download is browser state, so <code>eval</code> cannot see it. Ask the browser.</p>
 <pre class="term"><span class="p">$</span> anoa click @e4                    <span class="o">something that downloads a file</span>
 <span class="p">$</span> anoa wait --download
-<span class="p">$</span> anoa downloads                    <span class="o">state, path, bytes</span>
-<span class="o">completed   /home/you/Downloads/report.pdf  (284120/284120 bytes)</span></pre>
-        <p style="margin-top:16px"><code>--download-dir</code> at startup chooses where files
-        land. The path <code>downloads</code> reports is where the bytes actually went, which
-        is not always the name the page asked for: a collision makes the browser rename.</p>
-        <p>Add <code>--json</code> for the same list as an array, with
-        <code>url</code>, <code>path</code>, <code>state</code>, <code>received</code> and
-        <code>total</code>.</p>
+<span class="p">$</span> anoa downloads                    <span class="o">what was downloaded, where, and how it went</span></pre>
+        <p style="margin-top:16px"><code>--download-dir</code> at startup chooses where files land.</p>
       </section>
 
       <section id="capture">
         <h2>Capture</h2>
 <pre class="term"><span class="p">$</span> anoa screenshot [file]            <span class="o">PNG of the viewport (default screenshot.png)</span>
+      --full                      <span class="o">the whole page, not just the viewport</span>
 <span class="p">$</span> anoa pdf [file]                   <span class="o">PDF of the page (default page.pdf)</span></pre>
       </section>
 
@@ -540,6 +499,7 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <span class="p">$</span> anoa cookies set &lt;name&gt; &lt;value&gt;   <span class="o">set one, scoped to the current page</span>
       --url &lt;url&gt;                 <span class="o">scope it somewhere else instead</span>
 <span class="p">$</span> anoa cookies clear                <span class="o">clear them all</span>
+<span class="p">$</span> anoa cookies import &lt;browser&gt;     <span class="o">see Cookie import</span>
 
 <span class="p">$</span> anoa storage local                <span class="o">everything in localStorage</span>
 <span class="p">$</span> anoa storage local &lt;key&gt;          <span class="o">one key</span>
@@ -551,17 +511,16 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <span class="p">$</span> anoa set viewport &lt;w&gt; &lt;h&gt; [scale] <span class="o">resize the page</span>
 <span class="p">$</span> anoa set device [name]            <span class="o">a preset; no name lists them</span>
 <span class="p">$</span> anoa set geo &lt;lat&gt; &lt;lng&gt;          <span class="o">override geolocation</span>
-<span class="p">$</span> anoa set offline [on|off]         <span class="o">cut the page off from the network</span>
-<span class="p">$</span> anoa set headers '&lt;json&gt;'         <span class="o">extra HTTP headers on every request</span>
+<span class="p">$</span> anoa set offline [on|off]         <span class="o">cut the page's fetch/XHR/WebSocket off</span>
+<span class="p">$</span> anoa set headers '&lt;json&gt;'         <span class="o">extra HTTP headers on navigations</span>
 <span class="p">$</span> anoa set media dark|light         <span class="o">emulate prefers-color-scheme</span></pre>
         <div class="note" style="margin-top:16px">
           <p>An override belongs to the <strong>tab</strong>, not to the command that applied
           it. A later <code>screenshot</code>, <code>pdf</code> or <code>eval</code> — a
-          separate process — sees it, which is what makes a dark-mode screenshot one command
-          rather than a batch.</p>
-          <p>Each tab keeps its own, a new tab starts clean, and stopping the browser forgets
-          them all. It cuts both ways: a tab left offline stays offline until something sets
-          it back.</p>
+          separate process — sees it.</p>
+          <p>On WebKit, <code>set offline</code> and <code>set headers</code> are partial:
+          offline cuts fetch, XHR and WebSocket in the page; headers apply to navigations, not
+          subresources.</p>
         </div>
       </section>
 
@@ -572,15 +531,23 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <span class="p">$</span> anoa network                      <span class="o">every request: kind or method, status, ms</span>
       --clear                     <span class="o">forget what has been recorded so far</span></pre>
         <div class="note">
-          <p>These are recorded <em>inside the page</em>, so they cover what happened before
-          the command ran — a one-shot process could never have subscribed in time.</p>
-          <p>The buffer starts empty on every page load and holds the last 500 entries.</p>
-          <p><code>network</code> covers the document, scripts, stylesheets, images and iframes
-          as well as <code>fetch</code> and XHR. The first column is the method where one is
-          known and the kind of load where none is — the browser records no verb for a
-          stylesheet. A status of <code>-</code> means the response did not disclose one, which
-          a cross-origin resource without <code>Timing-Allow-Origin</code> never does.</p>
+          <p>These are recorded <em>inside the page</em> from the moment it starts loading, so
+          they cover what happened before the command ran. The buffer starts empty on every page
+          load and holds the last 500 entries.</p>
         </div>
+      </section>
+
+      <section id="view">
+        <h2>View and handoff</h2>
+<pre class="term"><span class="p">$</span> anoa view [--open]                <span class="o">the address of the live viewer; --open shows it</span>
+<span class="p">$</span> anoa handoff "&lt;message&gt;"          <span class="o">ask a person, in the viewer, to do something</span>
+      --timeout &lt;ms&gt;              <span class="o">default 300000</span></pre>
+        <p style="margin-top:16px">The viewer at <code>http://&lt;host&gt;:&lt;port&gt;/view</code>
+        streams the tab and sends clicks, keys, scrolls and pastes back to it. Inspect opens
+        Elements (pick on the screen), Console and Network; Refs draws the agent's
+        <code>@e</code> refs over the page. <code>handoff</code> shows its message with a Done
+        button in every viewer of the tab (and in <code>anoa terminal</code>) and returns when it
+        is pressed — for logins, challenges, anything that is not for an agent.</p>
       </section>
 
       <section id="agents">
@@ -588,9 +555,9 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
 <pre class="term"><span class="p">$</span> anoa skills list                  <span class="o">what skill documents this binary carries</span>
 <span class="p">$</span> anoa skills get core              <span class="o">the core workflow, for an agent to read</span>
 <span class="p">$</span> anoa skills get commands          <span class="o">every command, with its arguments</span>
+<span class="p">$</span> anoa exec [file]                  <span class="o">run many commands on one connection</span>
+<span class="p">$</span> anoa mcp                          <span class="o">serve every command as an MCP tool over stdio</span>
 <span class="p">$</span> anoa close                        <span class="o">stop the browser; returns once it is gone</span></pre>
-        <p style="margin-top:16px">The skill documents are printed straight to stdout, meant
-        to be pasted into a context window rather than read on a screen.</p>
       </section>
 
       <section id="exit">
@@ -606,111 +573,90 @@ anoa.cdpUrl;  <span class="c">// wss://9224-&lt;id&gt;.e2b.app/devtools/browser/
           </tbody>
         </table>
         <p style="margin-top:20px"><code>anoa help &lt;group&gt;</code> prints one section on its
-        own: <code>browser</code>, <code>navigate</code>, <code>inspect</code>,
-        <code>interact</code>, <code>state</code>, <code>debug</code>, <code>capture</code>,
-        <code>agents</code>.</p>
-        <div class="note">
-          <p>The HTTP endpoints — screenshots, the MJPEG stream, input injection and the live
-          view — are documented in the
-          <a href="https://github.com/porcupine-md/anoa-browser#web-render-endpoints">README</a>.</p>
-        </div>
+        own: <code>browser</code>, <code>tabs</code>, <code>navigate</code>, <code>inspect</code>,
+        <code>interact</code>, <code>capture</code>, <code>state</code>, <code>debug</code>,
+        <code>view</code>, <code>terminal</code>, <code>agents</code>.</p>
       </section>
 
       <!-- ── OVER CDP ───────────────────────────────────────────────────── -->
 
       <section id="clients">
         <h2>Playwright, Puppeteer, and anything else that speaks CDP</h2>
-        <p>There is no driver to install and no adapter to write. anoa serves the Chrome
-        discovery endpoints and a WebSocket a CDP client connects to exactly as it would to
-        Chrome.</p>
+        <p>anoa serves the Chrome discovery endpoints and a DevTools WebSocket a CDP client
+        connects to as it would to Chrome, and prints Chrome's <code>DevTools listening on</code>
+        line, so <code>puppeteer.launch({ executablePath })</code> works too.</p>
 <pre class="term"><span class="c">// Playwright</span>
 const browser = await chromium.connectOverCDP(<b>'http://localhost:9222'</b>);
 
 <span class="c">// Puppeteer</span>
 const browser = await puppeteer.connect({ browserURL: <b>'http://localhost:9222'</b> });</pre>
-        <p style="margin-top:16px">Both suites run against every release. Named profiles with
-        isolated cookie jars, unpacked Chromium extensions (manifest v2) and
-        <code>Page.printToPDF</code> all work through the same connection.</p>
-        <p>With <code>--auth-token</code> set, pass it as a bearer token or as
-        <code>?token=</code> on the WebSocket URL.</p>
+        <p style="margin-top:16px">With <code>--auth-token</code> set, pass it as a bearer token or
+        as <code>?token=</code> on the URL.</p>
+        <div class="note">
+          <p><strong>On macOS and Linux the protocol is emulated on WebKit.</strong> Target, Page,
+          Runtime, DOM, CSS, Overlay, Input, Emulation, screencast, cookies and Network events for
+          documents, fetch and XHR work. Not there: request interception (Fetch), iframe and worker
+          targets, Debugger, Profiler, Tracing. Unsupported methods reply <code>{}</code> so clients
+          keep going. On Windows, WebView2 is Chromium and its own CDP is served behind anoa's
+          endpoint. Details:
+          <a href="https://github.com/porcupine-md/anoa-browser/blob/master/docs/CDP.md">docs/CDP.md</a>.</p>
+        </div>
       </section>
 
-      <section id="ports">
-        <h2>Ports — one number gives three</h2>
+      <section id="port">
+        <h2>One port</h2>
         <table class="ref">
-          <thead><tr><th>Port</th><th>What listens there</th></tr></thead>
+          <thead><tr><th>Path</th><th>What it is</th></tr></thead>
           <tbody>
-            <tr><td><code>9222</code></td><td>Discovery (<code>/json</code>,
-              <code>/json/version</code>, <code>/json/list</code>) and the
-              <code>/render/*</code> endpoints. This is the one you point a client at.</td></tr>
-            <tr><td><code>9223</code></td><td>Chromium's own debugging port, kept internal.
-              It also serves the DevTools frontend.</td></tr>
-            <tr><td><code>9224</code></td><td>The CDP proxy. The WebSocket a client is handed
-              lands here; it multiplexes sessions and checks the bearer token.</td></tr>
+            <tr><td><code>/json/version</code>, <code>/json/list</code>, <code>/json/new</code>, <code>/json/activate/&lt;id&gt;</code>, <code>/json/close/&lt;id&gt;</code></td><td>Chrome-compatible discovery</td></tr>
+            <tr><td><code>ws://…/devtools/browser/&lt;id&gt;</code>, <code>ws://…/devtools/page/&lt;id&gt;</code></td><td>The CDP WebSocket</td></tr>
+            <tr><td><code>/mcp</code></td><td>MCP over Streamable HTTP (POST)</td></tr>
+            <tr><td><code>/view</code></td><td>The live viewer</td></tr>
+            <tr><td><code>/setup</code></td><td>How to connect, for someone holding only the address. Public, carries no secret</td></tr>
+            <tr><td><code>/render</code></td><td>v1's live view: redirects to <code>/view</code>. <code>/render/*</code> answers 410</td></tr>
           </tbody>
         </table>
-        <p style="margin-top:16px"><code>--port</code> moves all three. Leave
-        <code>N+1</code> and <code>N+2</code> free — if something else holds the debugging
-        port, discovery answers with output a client cannot parse.</p>
-      </section>
-
-      <section id="browser-domain">
-        <h2>The Browser domain</h2>
-        <p>Chromium rejects these outright — the browser they describe is one Qt owns and it
-        has no handle on it — so anoa answers them itself:
-        <code>setDownloadBehavior</code>, <code>grantPermissions</code>,
-        <code>resetPermissions</code>, <code>getWindowForTarget</code>,
-        <code>setWindowBounds</code> and <code>close</code>.</p>
-        <p>They do the real thing. The download directory changes and <code>deny</code>
-        refuses; the window resizes and the page sees the new viewport; a granted permission
-        is one <code>navigator.permissions.query</code> reports as granted.</p>
-        <div class="note">
-          <p><strong>Permissions are partial, and say so.</strong> QtWebEngine can express
-          <code>geolocation</code>, <code>notifications</code>, <code>audioCapture</code> and
-          <code>videoCapture</code>. The rest of CDP's list has no equivalent, so a request
-          naming one of the others is <strong>refused, naming it</strong>, and nothing is
-          granted — granting the half it understood and reporting failure for the rest would
-          leave a permission on that the caller believes is off.</p>
-          <p><code>resetPermissions</code> needs Qt 6.8, where a profile first gained the
-          ability to enumerate what it has granted. Older builds report that limitation
-          rather than a success they cannot deliver.</p>
-        </div>
-        <p style="margin-top:20px">Emulation set over CDP behaves the way it does from the
-        CLI: an override belongs to the tab and outlives the connection that applied it, so a
-        client that reconnects finds the page as it left it.</p>
+        <p style="margin-top:16px">One token guards all of it. A request carrying an
+        <code>Origin</code> header comes from a web page and is refused unless the origin is the
+        server's own or allowed with <code>--remote-allow-origins</code> /
+        <code>--embed-origin</code>; a request with no <code>Origin</code> — a CLI, an MCP host,
+        curl — is allowed.</p>
       </section>
 
       <section id="mcp">
         <h2>MCP</h2>
-        <p><code>POST /mcp</code> speaks the Model Context Protocol over Streamable HTTP, so
-        a client that cannot run a shell — Claude Desktop among them — drives this browser
-        with typed tools instead of a remembered command line.</p>
-<pre class="term"><span class="c">// the client's config</span>
-{
-  <b>"mcpServers"</b>: {
-    <b>"anoa"</b>: { <b>"url"</b>: <b>"http://localhost:9222/mcp"</b> }
-  }
-}</pre>
-        <p style="margin-top:16px">Every verb on this page is a tool, named
-        <code>browser_*</code> and carrying a JSON Schema for its arguments. One JSON-RPC
-        message in, one JSON response out; the server pushes nothing, so <code>GET /mcp</code>
-        answers <code>405</code> rather than holding a stream open forever.</p>
-        <p>It is the <em>same</em> browser the CLI drives. A tab opened from a shell is
-        visible to a tool call, a ref from <code>browser_snapshot</code> resolves either way,
-        and an override from <code>browser_set</code> outlives the call that made it.</p>
+        <p>Every command is a tool named <code>browser_*</code>, with a JSON Schema for its
+        arguments. Two doors to the same browser:</p>
+<pre class="term"><span class="c">// stdio: attaches to a browser on 9222, or starts a headless one for the client</span>
+{ <b>"mcpServers"</b>: { <b>"anoa"</b>: { <b>"command"</b>: <b>"anoa"</b>, <b>"args"</b>: [<b>"mcp"</b>] } } }
+
+<span class="c">// HTTP: a browser that is already running</span>
+{ <b>"mcpServers"</b>: { <b>"anoa"</b>: { <b>"url"</b>: <b>"http://localhost:9222/mcp"</b> } } }</pre>
+<pre class="term"><span class="c"># Claude Code</span>
+<span class="p">$</span> claude mcp add anoa -- anoa mcp
+<span class="p">$</span> claude mcp add --transport http anoa http://localhost:9222/mcp</pre>
+        <p style="margin-top:16px"><code>anoa mcp</code> takes <code>--port</code>,
+        <code>--host</code> and <code>--token</code> to reach a browser elsewhere, and the browser
+        options when it starts one. It is the <em>same</em> browser the CLI drives: a tab opened from
+        a shell is visible to a tool call, a ref from <code>browser_snapshot</code> resolves either
+        way, and an override from <code>browser_set</code> outlives the call that made it.</p>
         <div class="note">
           <p><strong>A failed tool is a result, not a protocol error.</strong> It comes back
-          with <code>isError</code> and the command's own message. JSON-RPC errors are
-          reserved for a call that could not be parsed — a model needs to read a failure in
-          order to act on it, and an error at the transport layer is one it cannot see.</p>
-          <p><strong>One call at a time.</strong> Each occupies the connection, so a second
-          is refused immediately rather than queued behind it.</p>
+          with <code>isError</code> and the command's own message: a model needs to read a failure
+          in order to act on it.</p>
         </div>
-        <p style="margin-top:20px">Two guards. <code>--auth-token</code> covers it like every
-        other endpoint, as a bearer token or <code>?token=</code>. And an <code>Origin</code>
-        that is not in <code>--embed-origin</code> is refused with <code>403</code>: a page in
-        someone's browser can reach localhost through DNS rebinding, and a request carrying no
-        <code>Origin</code> at all — a real client, or curl — is the one that is allowed.</p>
+        <p style="margin-top:20px">The tools: <code>browser_back</code>, <code>browser_click</code>,
+        <code>browser_close</code>, <code>browser_console</code>, <code>browser_cookies</code>,
+        <code>browser_cookies_import</code>, <code>browser_downloads</code>, <code>browser_errors</code>,
+        <code>browser_eval</code>, <code>browser_exec</code>, <code>browser_fill</code>,
+        <code>browser_find</code>, <code>browser_forward</code>, <code>browser_get</code>,
+        <code>browser_handoff</code>, <code>browser_mouse</code>, <code>browser_network</code>,
+        <code>browser_open</code>, <code>browser_pdf</code>, <code>browser_press</code>,
+        <code>browser_reload</code>, <code>browser_screenshot</code>, <code>browser_scroll</code>,
+        <code>browser_set</code>, <code>browser_skills</code>, <code>browser_snapshot</code>,
+        <code>browser_status</code>, <code>browser_storage</code>, <code>browser_tab</code>,
+        <code>browser_type</code>, <code>browser_upload</code>, <code>browser_view</code>,
+        <code>browser_wait</code>.</p>
       </section>
 
     </article>

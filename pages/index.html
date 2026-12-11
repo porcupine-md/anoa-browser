@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>anoa — a browser you can talk to</title>
-<meta name="description" content="A real Chromium browser that takes commands. Drive it from a shell, an HTTP endpoint or any CDP client, and watch it live in a browser tab or in your terminal.">
+<meta name="description" content="A small browser on the system's own web engine that takes commands. Drive it from a shell, over MCP or with any CDP client, and watch it live in a browser tab or in your terminal.">
 <link rel="icon" href="images/anoa-mascot.png">
 
 <meta property="og:title" content="anoa — a browser you can talk to">
-<meta property="og:description" content="A real Chromium browser that takes commands. Drive it from a shell, an HTTP endpoint or any CDP client.">
+<meta property="og:description" content="A small browser on the system's own web engine. Drive it from a shell, over MCP or with any CDP client.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="images/live-view.png">
+<meta property="og:image" content="images/view.png">
 
 <link rel="stylesheet" href="style.css">
 </head>
@@ -36,14 +36,14 @@
     <div class="hero">
       <div>
         <h1>A browser that <span class="g">takes commands</span>.</h1>
-        <p class="lede">anoa is a real browser, driven from a shell, an HTTP endpoint,
-        any CDP client, or over MCP. One binary, no driver to install, no
-        headless-versus-real distinction to reason about.</p>
+        <p class="lede">anoa is a browser driven from a shell, over MCP, or by any CDP
+        client. One small binary on the web engine your system already has — WebKit on
+        macOS and Linux, WebView2 on Windows — with CDP, MCP and a live view on one port.</p>
         <div class="badges">
-          <span>latest <b>v0.19.1</b></span>
+          <span>latest <b>v2.0.0</b></span>
           <span>macOS · Linux · Windows</span>
           <span>x86_64 · <b>aarch64</b></span>
-          <span>Qt 6 + Chromium</span>
+          <span>WebKit · WebView2</span>
         </div>
         <a class="cta" href="#install">Install it</a>
         <a class="cta ghost" href="docs.html">Read the docs</a>
@@ -91,9 +91,10 @@
       you chose.</p>
     </div>
     <div>
-      <h3>Profiles that remember</h3>
-      <p>Logins survive between runs by default. Named profiles get their own cookie
-      jar and storage; <code>--ephemeral</code> keeps nothing.</p>
+      <h3>Your logins, carried over</h3>
+      <p>Logins survive between runs; named profiles get their own cookie jar and
+      <code>--ephemeral</code> keeps nothing. <code>anoa cookies import firefox</code>
+      (or chrome, edge, brave, safari) brings the sessions you already have.</p>
     </div>
     <div>
       <h3>An agent can read the manual</h3>
@@ -107,15 +108,18 @@
   <div class="col">
     <p class="eyebrow">Live view</p>
     <h2>Watch it work — and hand the controls over</h2>
-    <p><code>/render</code> is a page. Open it in any browser and you get the live
-    stream of a tab you can <strong>click, drag, type and scroll in</strong>, with a
-    tab bar, a URL bar and an Inspect button. No client to install, nothing to build.</p>
+    <p><code>/view</code> is a page. Open it in any browser and you get the live
+    stream of a tab you can <strong>click, type, scroll and paste in</strong>, with a
+    tab strip, an address bar and an Inspect panel. No client to install, nothing to
+    build. When a step is for a person — a login, a challenge —
+    <code>anoa handoff "Log in, then press Done"</code> shows the message there with a
+    Done button and waits for it.</p>
   </div>
 
   <figure>
-    <img src="images/live-view.png" alt="The anoa live view: a tab bar, a URL bar, an Inspect button, and a streamed web page">
-    <figcaption>The live view at <code>/render</code>, streaming one tab while the
-    others stay live in the background.</figcaption>
+    <img src="images/view.png" alt="The anoa viewer: a tab strip, an address bar, Fit, View only, Refs and Inspect buttons, and the streamed web page">
+    <figcaption>The viewer at <code>/view</code>, streaming one tab. The same token
+    that guards CDP and MCP guards it; the startup output prints a ready link.</figcaption>
   </figure>
 
 </section>
@@ -124,44 +128,41 @@
   <div class="col">
     <p class="eyebrow">anoa terminal</p>
     <h2>A web page, in the terminal you are already in</h2>
-    <p>Over SSH, on a box with no display: <code>anoa terminal</code> renders the live
-    page as half-block ANSI, or as real images in iTerm2 and kitty, and forwards your
-    clicks, scrolls and typing back to it. Point it at a running browser, at any
-    external Chrome with <code>--cdp</code>, or at nothing at all and it hosts its own.</p>
+    <p>Over SSH, on a box with no display: <code>anoa terminal</code> draws the live
+    page as truecolor half blocks, or as real images in iTerm2, WezTerm, kitty and
+    Ghostty, and forwards your clicks, scrolls and typing back to it. Point it at a
+    running browser, at any Chrome with <code>--cdp</code>, or at nothing at all and it
+    is the browser — serving CDP, MCP and <code>/view</code> while it runs.</p>
   </div>
 
-<figure>
-    <img src="images/anoa-terminal.png" alt="Hacker News rendered inside a terminal window by anoa terminal, with a status bar reading: anoa terminal http 127.0.0.1:9222 1280x720 [iterm] ctrl-c=quit, scroll up">
-    <figcaption>Hacker News, in a terminal. This is the iTerm2 image backend —
-    <code>[iterm]</code> in the status bar — so the page is rendered, not
-    approximated. On a terminal without an image protocol the same view falls
-    back to half-block ANSI, which is coarser but works over any SSH session.
-    The bar along the bottom names what it is attached to, the viewport size,
-    and the last thing you did.</figcaption>
-  </figure>
-
 <pre class="term"><span class="c"># watch and control a browser running anywhere</span>
-<span class="p">$</span> anoa terminal --term-host 10.0.0.4 --term-port 9222
+<span class="p">$</span> anoa terminal --host 10.0.0.4 --port 9222 --token "$TOKEN"
 
 <span class="c"># or attach to any Chrome you already started</span>
 <span class="p">$</span> anoa terminal --cdp http://127.0.0.1:9222
 
 <span class="c"># or just this, and it brings its own browser</span>
-<span class="p">$</span> anoa terminal</pre>
+<span class="p">$</span> anoa terminal example.com</pre>
+  <div class="col" style="margin-top:20px">
+    <p>macOS and Linux. v1's <code>--term-host</code>, <code>--term-port</code> and
+    <code>--term-token</code> still work.</p>
+  </div>
 </section>
 
 <section id="inspect">
   <div class="col">
     <p class="eyebrow">Inspect</p>
-    <h2>Real DevTools, on the page being streamed</h2>
-    <p>The Inspect button opens Chromium's own DevTools against the tab you are
-    watching — Elements, Styles, Network, the console. Nothing is reimplemented:
-    the frontend is the one Chromium ships, talking over the CDP endpoint anoa
-    already exposes.</p>
+    <h2>Elements, Console and Network, on the page being streamed</h2>
+    <p>The Inspect button opens a panel inside the viewer: the live element tree,
+    <strong>Pick</strong> to choose an element on the screen and see its selector, the
+    agent's <code>@e</code> ref, attributes, box and styles; a console that evaluates;
+    and the page's requests. <strong>Refs</strong> draws the agent's refs over the page,
+    so a person can point at the one it got wrong.</p>
   </div>
   <figure>
-    <img src="images/live-view-devtools.png" alt="Chromium DevTools attached to the page anoa is streaming, showing the Elements and Styles panels">
-    <figcaption>DevTools attached to the streamed tab, opened from the viewer.</figcaption>
+    <img src="images/view-inspect.png" alt="The anoa viewer with Inspect open: the element tree on the right with a button selected, its selector, agent ref, box and matched rules">
+    <figcaption>Pick on the Search button: its selector, its <code>@e5</code> ref and its
+    matched rules.</figcaption>
   </figure>
 </section>
 
@@ -169,10 +170,10 @@
   <div class="col">
     <p class="eyebrow">Compatible</p>
     <h2>It speaks CDP, so your existing tools already work</h2>
-    <p>Chrome-compatible discovery endpoints and a WebSocket proxy with session
-    multiplexing. Playwright and Puppeteer connect to it unmodified. Optional
-    bearer-token auth, and no Origin rejections, so it works behind tunnels and
-    reverse proxies.</p>
+    <p>Chrome-compatible discovery endpoints and a DevTools WebSocket on the same
+    port. Playwright and Puppeteer connect to it unmodified. On macOS and Linux the
+    engine is WebKit and anoa emulates the protocol; on Windows WebView2 is Chromium
+    and its own CDP sits behind anoa's endpoint.</p>
   </div>
 
 <pre class="term"><span class="c">// Playwright</span>
@@ -182,10 +183,9 @@ const browser = await chromium.<b>connectOverCDP</b>('http://localhost:9222');
 const browser = await puppeteer.<b>connect</b>({ browserURL: 'http://localhost:9222' });</pre>
 
   <div class="col" style="margin-top:32px">
-    <p>Ports come in a triplet. You point a client at <code>9222</code>, which serves
-    discovery and <code>/render/*</code>; <code>9223</code> is Chromium's own debugging
-    port, kept internal; and the WebSocket the client is handed lands on
-    <code>9224</code>, the proxy that multiplexes sessions and checks the token.</p>
+    <p>One port, one token: <code>9222</code> serves discovery, the WebSocket,
+    <code>/mcp</code> and <code>/view</code>, and <code>--auth-token</code> guards all
+    of them. <a href="docs.html#clients">What the emulation covers</a>.</p>
   </div>
 </section>
 
@@ -193,12 +193,16 @@ const browser = await puppeteer.<b>connect</b>({ browserURL: 'http://localhost:9
   <div class="col">
     <p class="eyebrow">Model Context Protocol</p>
     <h2>And a door for a client with no shell at all</h2>
-    <p>The CLI wants a shell, and CDP wants a CDP client. <code>POST /mcp</code> wants
-    neither: it speaks the Model Context Protocol on the same port, so an agent picks
-    from a typed list of tools instead of remembering a command line.</p>
+    <p>The CLI wants a shell, and CDP wants a CDP client. MCP wants neither: an agent
+    picks from a typed list of tools instead of remembering a command line. Over
+    stdio, <code>anoa mcp</code> attaches to a running browser or starts a headless one;
+    over HTTP, <code>POST /mcp</code> on the same port.</p>
   </div>
 
-<pre class="term"><span class="c">// the client's config — nothing else to install</span>
+<pre class="term"><span class="c">// the client's config — stdio</span>
+{ <b>"mcpServers"</b>: { <b>"anoa"</b>: { <b>"command"</b>: <b>"anoa"</b>, <b>"args"</b>: [<b>"mcp"</b>] } } }
+
+<span class="c">// or over HTTP, to a browser already running</span>
 { <b>"mcpServers"</b>: { <b>"anoa"</b>: { <b>"url"</b>: <b>"http://localhost:9222/mcp"</b> } } }</pre>
 
   <div class="col" style="margin-top:32px">
@@ -214,64 +218,59 @@ const browser = await puppeteer.<b>connect</b>({ browserURL: 'http://localhost:9
 <section id="install">
   <div class="col">
     <p class="eyebrow">Install</p>
-    <h2>One binary, and no runtime to install alongside it</h2>
-    <p>The terminal viewer is a subcommand of the same executable, not a second
-    file. Pick your platform.</p>
+    <h2>One binary, on the engine your system already has</h2>
+    <p>No bundled Chromium: the terminal viewer, the MCP server and the agent CLI are
+    all the same executable. Pick your platform.</p>
   </div>
 
   <div class="tabs" role="tablist">
-    <button role="tab" aria-selected="true"  aria-controls="p-mac"    id="t-mac">macOS</button>
-    <button role="tab" aria-selected="false" aria-controls="p-appimg" id="t-appimg">Linux · AppImage</button>
-    <button role="tab" aria-selected="false" aria-controls="p-script" id="t-script">Linux · script</button>
+    <button role="tab" aria-selected="true"  aria-controls="p-script" id="t-script">macOS · Linux</button>
+    <button role="tab" aria-selected="false" aria-controls="p-mac"    id="t-mac">Homebrew</button>
     <button role="tab" aria-selected="false" aria-controls="p-docker" id="t-docker">Container</button>
+    <button role="tab" aria-selected="false" aria-controls="p-nix"    id="t-nix">Nix</button>
     <button role="tab" aria-selected="false" aria-controls="p-win"    id="t-win">Windows</button>
   </div>
 
-  <div class="panel" id="p-mac" role="tabpanel" aria-labelledby="t-mac">
-<pre class="term"><span class="p">$</span> brew tap porcupine-md/tap
-<span class="p">$</span> brew trust porcupine-md/tap
-<span class="p">$</span> brew install --cask anoa</pre>
-    <p class="note">One universal build for Intel and Apple Silicon, Developer ID
-    signed and notarized — it opens with no Gatekeeper warnings.</p>
+  <div class="panel" id="p-script" role="tabpanel" aria-labelledby="t-script">
+<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh</pre>
+    <p class="note">Puts <code>anoa</code> in <code>~/.local/bin</code> after checking it
+    against the release's <code>SHA256SUMS</code>; no root. On Linux it needs
+    <code>libwebkit2gtk-4.1-0</code>, and <code>xvfb</code> for <code>--headless</code>
+    without a display — the script names the packages to install if they are missing.</p>
   </div>
 
-  <div class="panel" id="p-appimg" role="tabpanel" aria-labelledby="t-appimg" hidden>
-<pre class="term"><span class="c"># x86_64 or aarch64 — one file, no unpacking, no root</span>
-<span class="p">$</span> chmod +x anoa-x86_64.AppImage
-<span class="p">$</span> ./anoa-x86_64.AppImage --headless --port 9222
-<span class="p">$</span> ./anoa-x86_64.AppImage open example.com</pre>
-    <p class="note">Built for x86_64 and aarch64 against the same Qt, so both run on
-    anything with glibc 2.35 or newer — Ubuntu 22.04, Debian 12 and later, which is
-    what an ARM board usually runs. It carries its own FUSE, so it does not need
-    <code>libfuse2</code>. <a href="https://github.com/porcupine-md/anoa-browser/releases/latest">Download the latest release →</a></p>
-  </div>
-
-  <div class="panel" id="p-script" role="tabpanel" aria-labelledby="t-script" hidden>
-<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install-linux.sh | bash</pre>
-    <p class="note">Installs the portable bundle under <code>~/.local/lib/anoa</code>
-    and puts the launcher on your <code>PATH</code>. Nothing system-wide, no root, and
-    re-running it upgrades in place.</p>
+  <div class="panel" id="p-mac" role="tabpanel" aria-labelledby="t-mac" hidden>
+<pre class="term"><span class="p">$</span> brew install --cask porcupine-md/tap/anoa</pre>
+    <p class="note">macOS 14 or later. One universal binary for Intel and Apple Silicon,
+    Developer ID signed and notarized.</p>
   </div>
 
   <div class="panel" id="p-docker" role="tabpanel" aria-labelledby="t-docker" hidden>
 <pre class="term"><span class="p">$</span> docker run -d --name anoa -p 9222:9222 ghcr.io/porcupine-md/anoa-browser
-<span class="p">$</span> docker exec anoa anoa open example.com
-<span class="p">$</span> docker exec anoa anoa snapshot -i</pre>
-    <p class="note">Publish <code>9224</code> as well if a CDP client outside the
-    container needs to attach — that is where the WebSocket ends up.</p>
+<span class="p">$</span> docker logs anoa                       <span class="c"># the token, and the /view and /mcp links</span>
+<span class="p">$</span> docker exec anoa anoa open example.com --token &lt;token&gt;</pre>
+    <p class="note">Listening on every interface, so it always starts with a token. One
+    port: CDP, MCP and the viewer all go through <code>9222</code>.</p>
+  </div>
+
+  <div class="panel" id="p-nix" role="tabpanel" aria-labelledby="t-nix" hidden>
+<pre class="term"><span class="p">$</span> nix run github:porcupine-md/anoa-browser -- --headless</pre>
+    <p class="note">x86_64 and aarch64 Linux, Apple Silicon and Intel Macs. Flakes must
+    be enabled.</p>
   </div>
 
   <div class="panel" id="p-win" role="tabpanel" aria-labelledby="t-win" hidden>
 <pre class="term"><span class="c"># download anoa-windows-x86_64.zip, unzip, then</span>
 <span class="p">&gt;</span> anoa.exe --headless --port 9222
 <span class="p">&gt;</span> anoa.exe open example.com</pre>
-    <p class="note">Everything works except <code>anoa terminal</code>, which needs
-    termios and is POSIX-only. <a href="https://github.com/porcupine-md/anoa-browser/releases/latest">Download the latest release →</a></p>
+    <p class="note">Needs the WebView2 Runtime (part of Windows 11). Everything works
+    except <code>anoa terminal</code> and <code>handoff</code>, which are not there yet.
+    <a href="https://github.com/porcupine-md/anoa-browser/releases/latest">Download the latest release →</a></p>
   </div>
 
   <div class="col" style="margin-top:36px">
-    <p>Every install path in full, and the complete command line — every flag the browser
-    takes and every command you can send it — is in the
+    <p>Every install path in full, the complete command line, and
+    <a href="docs.html#upgrading"><strong>upgrading from v1</strong></a> are in the
     <a href="docs.html"><strong>documentation</strong></a>.</p>
   </div>
 </section>

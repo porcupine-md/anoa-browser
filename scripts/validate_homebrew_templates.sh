@@ -14,6 +14,7 @@
 # Usage:
 #   scripts/validate_homebrew_templates.sh             # render .github/homebrew/*.tpl
 #                                                      # with dummy values, validate
+#                                                      # (v2 ships only the cask, anoa.rb.tpl)
 #   scripts/validate_homebrew_templates.sh <tap-dir>   # validate a rendered tap
 #                                                      # checkout (Formula/, Casks/)
 #
@@ -105,17 +106,21 @@ else
   tpl_dir="$SCRIPT_DIR/../.github/homebrew"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  # Same substitutions the tap workflows make with real values; the values
-  # themselves do not matter, the shape of the output does.
+  # Rendered by the same code the tap update uses (scripts/update-homebrew-tap.sh
+  # --render), so the two cannot drift; the values do not matter, the shape does.
+  found=0
   for tpl in "$tpl_dir"/*.tpl; do
+    [ -e "$tpl" ] || continue
+    found=1
     out="$tmp/$(basename "$tpl" .tpl)"
-    sed -e 's/[{][{]VERSION[}][}]/0.0.0-test/' \
-        -e 's/[{][{]MACOS_SHA256[}][}]/0000000000000000000000000000000000000000000000000000000000000000/' \
-        -e 's/[{][{]LINUX_X86_64_SHA256[}][}]/0000000000000000000000000000000000000000000000000000000000000000/' \
-        -e 's/[{][{]LINUX_AARCH64_SHA256[}][}]/0000000000000000000000000000000000000000000000000000000000000000/' \
-        "$tpl" > "$out"
+    "$SCRIPT_DIR/update-homebrew-tap.sh" --render "$tpl" 0.0.0-test \
+        0000000000000000000000000000000000000000000000000000000000000000 > "$out"
     check_file "$out"
   done
+  if [ "$found" -eq 0 ]; then
+    echo "FAIL $tpl_dir: no templates found"
+    fail=1
+  fi
 fi
 
 if [ "$fail" -ne 0 ]; then

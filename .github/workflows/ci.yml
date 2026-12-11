@@ -1,413 +1,177 @@
-name: CI
+name: ci
 
 on:
   push:
-    branches: ["**"]
   pull_request:
-    branches: [main, master]
-
-env:
-  QT_VERSION: "6.7.3"
-  QPA_PLATFORM: offscreen
-  QTWEBENGINE_CHROMIUM_FLAGS: "--disable-gpu --no-sandbox"
+    branches: [master]
+  workflow_dispatch:
 
 jobs:
-  # ── 1. Unit Tests (QTest, no binary needed) ────────────────────────────────
-  # Runs on both Linux and macOS: the QTest suite carries the check that QImage
-  # decodes PNG under a plain QCoreApplication (no GUI application object),
-  # which terminal mode depends on and which is platform-specific.
-  unit-tests:
-    name: Unit Tests (QTest, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  # Cheap checks of the distribution layer: Homebrew cask template, shell scripts, workflows,
+  # the installer against a fake release, and the two container Dockerfiles staying in step.
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: 1.7.7
+    steps:
+      - uses: actions/checkout@v4
 
+      - name: Homebrew cask template
+        run: |
+          scripts/validate_homebrew_templates.sh
+          # And the full tap update, rendered into an empty tap (no clone, no push).
+          mkdir -p "$RUNNER_TEMP/tap" && echo fake > "$RUNNER_TEMP/fake.tar.gz"
+          scripts/update-homebrew-tap.sh v0.0.0 "$RUNNER_TEMP/fake.tar.gz" --tap-dir "$RUNNER_TEMP/tap"
+          if command -v ruby >/dev/null; then ruby -c "$RUNNER_TEMP/tap/Casks/anoa.rb"; fi
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh test/*.sh
+
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Installer against a fake release
+        run: test/install_test.sh
+
+      - name: Dockerfile and test/container.local.Dockerfile share their runtime stage
+        run: |
+          tail_of() { sed -n '/From here on identical/,$p' "$1" | tail -n +2; }
+          diff <(tail_of Dockerfile) <(tail_of test/container.local.Dockerfile)
+          pkgs() { grep -A2 'apt-get install' "$1" | grep -o 'libwebkit2gtk-4.1-0.*curl'; }
+          diff <(pkgs Dockerfile) <(pkgs test/container.local.Dockerfile)
+
+  build-test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
-            qt_host: linux
-            qt_arch: linux_gcc_64
-          - os: macos-14
-            qt_host: mac
-            qt_arch: clang_64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: ${{ matrix.qt_host }}
-          target: desktop
-          arch: ${{ matrix.qt_arch }}
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-${{ matrix.os }}
-
-      # Only Linux needs this; the top-level find_package pulls in WebEngine,
-      # which wants CUPS headers there.
-      - name: Install system dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y libcups2-dev
-
-      - name: Configure (BUILD_TESTS=ON)
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DBUILD_TESTS=ON \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-
-      # Three targets, three libraries, no WebEngine in any of them:
-      # anoa-config-lib (config.cpp against Qt6::Core), anoa-terminal-bytes-lib
-      # (the wire-facing PPM/PNG parsers) and anoa-terminal-ui-lib (the input
-      # parser, cell map and image-protocol renderers).
-      - name: Build test targets
-        run: |
-          # Named one by one rather than `all`, so the unit job never builds
-          # WebEngine. The cost is that a new test target is invisible here
-          # until it is added: ctest still registers it, finds no binary, and
-          # reports "Not Run" — which is what happened when mcp-tools landed.
-          cmake --build build --parallel \
-            --target anoa-test-config \
-                     anoa-test-frame-bytes \
-                     anoa-test-terminal-ui \
-                     anoa-test-tab-ids \
-                     anoa-test-mcp-tools
-
-      - name: Run unit tests (CTest)
-        run: ctest --test-dir build -V --output-on-failure
-
-      # Linux only, and only the two terminal targets. frame_bytes.cpp sizes a
-      # copy from numbers a peer chose off the wire — an out-of-bounds read and
-      # an unsigned wrap are exactly what these sanitizers exist for, and the
-      # bug they were added for (bug-001) was a guard that wrapped to SIZE_MAX.
-      # Cheap because neither target links WebEngine: it is a rebuild of two
-      # small libraries, not of the browser.
-      - name: Run unit tests under ASan + UBSan
-        if: runner.os == 'Linux'
-        run: |
-          cmake -B build-asan \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DBUILD_TESTS=ON \
-            -DANOA_TEST_SANITIZE=ON \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-          cmake --build build-asan --parallel \
-            --target anoa-test-frame-bytes anoa-test-terminal-ui
-          ./build-asan/tests/unit/anoa-test-frame-bytes
-          ./build-asan/tests/unit/anoa-test-terminal-ui
-        env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-
-      # Linux only, and a third build of the same three libraries — gcov and
-      # ASan want different instrumentation, so tests/unit/CMakeLists.txt
-      # refuses to enable both at once.
-      #
-      # The gate covers what the unit targets link and nothing else. The
-      # browser/http/cdp sources are driven only by the integration and e2e
-      # suites, which talk to a separate anoa process; that process is
-      # not instrumented, so folding those files in here would report 0% for
-      # code those suites cover well. See the header of tests/coverage.sh.
-      - name: Check unit-test line coverage
-        if: runner.os == 'Linux'
-        run: QT_PREFIX=$QT_ROOT_DIR COVERAGE_MIN=80 bash tests/coverage.sh
-
-      - name: Upload coverage listings
-        if: runner.os == 'Linux' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-gcov
-          path: build-coverage/.coverage-report/*.gcov
-          if-no-files-found: warn
-          retention-days: 7
-
-  # ── 2. Integration Tests (Node.js + running binary) ───────────────────────
-  # Re-enabled. The case that switched this gate off — THTTP-08, the viewer
-  # against an endpoint that accepts and then goes quiet — was an `it.fails`
-  # written to go red the day the transport grew a timeout. bug-003 landed that
-  # timeout, the annotation went with it, and the case is ordinary now.
-  integration-tests:
-    name: Integration Tests
-    runs-on: ubuntu-22.04
-    needs: unit-tests
+          - os: macos-latest
+            bin: build/anoa
+          - os: ubuntu-24.04
+            bin: build/anoa
+          - os: windows-latest
+            bin: build/Release/anoa.exe
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: desktop
-          arch: linux_gcc_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-linux-gcc64
-
-      - name: Install system dependencies
-        run: sudo apt-get install -y libcups2-dev
-
-      - name: Build binary
+      - name: Linux deps
+        if: runner.os == 'Linux'
         run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-          cmake --build build --parallel
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb dbus-x11
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j 4
+
+      - name: Unit (terminal viewer)
+        if: runner.os != 'Windows'
+        run: |
+          cmake --build build --target terminal-unit -j 4
+          ./build/terminal-unit
+
+      - name: Unit (cookie import)
+        shell: bash
+        run: |
+          cmake --build build --config Release --target import-unit -j 4
+          if [ "$RUNNER_OS" = "Windows" ]; then ./build/Release/import-unit.exe; else ./build/import-unit; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anoa-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ matrix.bin }}
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: 22
 
-      - name: Install integration test dependencies
-        working-directory: tests/integration
-        run: npm install
+      - name: Test deps
+        working-directory: test
+        run: npm ci --ignore-scripts
 
-      # Do NOT start a shared anoa here: every integration test file
-      # spawns (and stops) its own instance on the same port triplet. A shared
-      # instance on 9222 makes those spawns fail to bind, so auth suites end up
-      # talking to the shared no-auth browser and fail with 200-instead-of-401.
-      - name: Run integration tests (Vitest)
-        working-directory: tests/integration
-        run: npx vitest run
-
-  # ── 3. Shell Integration Tests ─────────────────────────────────────────────
-  # Re-enabled. TERM-MODE-02a asserted QCommandLineParser's own "[options]"
-  # usage line, which stopped existing when --help became the grouped help; it
-  # now asserts the help we actually print.
-  shell-tests:
-    name: Shell Integration Tests
-    runs-on: ubuntu-22.04
-    needs: unit-tests
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: desktop
-          arch: linux_gcc_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-linux-gcc64
-
-      - name: Install system dependencies
-        run: sudo apt-get install -y libcups2-dev
-
-      - name: Build binary
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-          cmake --build build --parallel
-
-      - name: Run port layout tests
-        run: bash tests/integration/port_layout.test.sh
+      - name: Windows diagnostics
+        if: runner.os == 'Windows'
+        shell: bash
         env:
-          ANOA_BINARY: ./build/anoa
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
+        run: |
+          "$ANOA_BIN" --version
+          "$ANOA_BIN" --headless --port 9333 "--user-data-dir=$RUNNER_TEMP/diag" 2> diag.log &
+          for _ in $(seq 1 30); do grep -q "DevTools listening" diag.log && break; sleep 1; done
+          cat diag.log
+          curl -s --max-time 10 http://127.0.0.1:9333/json/version; echo
+          curl -s --max-time 10 http://127.0.0.1:9333/json/list; echo
+          timeout 30 "$ANOA_BIN" status --port 9333; echo "status=$?"
+          timeout 30 "$ANOA_BIN" open example.com --port 9333; echo "open=$?"
+          timeout 30 "$ANOA_BIN" snapshot -i --port 9333; echo "snapshot=$?"
+          cat diag.log
+          taskkill //F //IM anoa.exe || true
 
-      - name: Run extension loading tests
-        run: bash tests/integration/extensions.test.sh
+      - name: Test (macOS / Windows)
+        if: runner.os != 'Linux'
+        working-directory: test
+        shell: bash
         env:
-          ANOA_BINARY: ./build/anoa
-
-      # Reads the tree, not the binary: terminal mode is compiled out on
-      # Windows and there is no Windows job, so the only available check that
-      # it stays compiled out is a negative one.
-      - name: Run build shape tests
-        run: bash tests/integration/build_shape.test.sh
-
-  # ── 3b. Qt API Floor ───────────────────────────────────────────────────────
-  # CMakeLists.txt says the floor is Qt 6.4; every other job pins 6.7.3, so
-  # without this nothing between the two numbers is ever exercised and a
-  # \since 6.5 API reaches a distro user before it reaches CI. Syntax-only
-  # against QtCore/Gui/Network/WebSockets — no WebEngine, no link step, which
-  # is what makes a second Qt version affordable to install.
-  qt-floor:
-    name: Qt 6.4 API Floor
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          # Qt renamed the Linux desktop architecture between 6.4 and 6.7:
-          # 6.4.3 publishes `gcc_64`, 6.7.3 publishes `linux_gcc_64`. Asking for
-          # the new name at the old version made aqt report "The packages
-          # ['qt_base', 'qtwebsockets'] were not found", which reads as "Qt
-          # archived 6.4.3" — it has not; the tree is still published, under the
-          # other name. This job was red for that reason alone, and a floor
-          # check that cannot install its floor is not checking anything.
-          version: "6.4.3"
-          host: linux
-          target: desktop
-          arch: gcc_64          # not linux_gcc_64 — see the note above
-          modules: qtwebsockets
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-6.4.3-floor
-
-      # QT_FLOOR_PREFIX is unset here on purpose: the script falls back to
-      # QT_ROOT_DIR, which install-qt-action exports into the job environment.
-      - name: Syntax-check src/terminal against the declared floor
-        run: bash tests/integration/qt_floor.test.sh
-
-  # ── 4. E2E Tests (Playwright + Puppeteer) ─────────────────────────────────
-  e2e-tests:
-    name: E2E Tests (Playwright / Puppeteer)
-    runs-on: ubuntu-22.04
-    # Deliberately on unit-tests, not integration-tests. It was moved here when
-    # integration was disabled — a skipped dependency skips its dependents, so
-    # E2E and the smoke suite behind it were being skipped too — and it stays
-    # here now that integration is back: the two suites share nothing but a
-    # built binary, so chaining them only means E2E waits, and a red integration
-    # run hides whether E2E passed. Parallel gives both answers every push.
-    needs: unit-tests
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: desktop
-          arch: linux_gcc_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-linux-gcc64
-
-      - name: Install system dependencies
-        run: sudo apt-get install -y libcups2-dev
-
-      - name: Build binary
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
         run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-          cmake --build build --parallel
+          if [ "$RUNNER_OS" != "Windows" ]; then node transport.mjs; fi   # --self-test drives the emulation core
+          node --test --test-timeout=60000 agent_cli.test.mjs
+          node --test --test-timeout=60000 v1compat.test.mjs
+          node --test --test-timeout=60000 cookies_import.test.mjs
+          npx vitest run
+          node mcp_stdio.mjs
+          node phase3.mjs
+          node sweep.mjs
+          node screencast.mjs
+          ANOA_HEADLESS=0 node screencast.mjs
+          node viewer.mjs
+          node inspect.mjs
+          node remote.mjs
+          node parallel.mjs
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            node terminal.mjs
+          else
+            # No terminal viewer on Windows yet: the verb says so and exits 1.
+            set +e; "$ANOA_BIN" terminal > term.out 2>&1; code=$?; set -e
+            cat term.out; [ "$code" = 1 ] && grep -q "not supported on Windows" term.out
+          fi
+          node smoke.mjs
+          node playwright.mjs
+          ANOA_HEADLESS=1 node smoke.mjs
+          ANOA_HEADLESS=1 node playwright.mjs
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install e2e dependencies
-        working-directory: tests/e2e
-        run: npm install
-
-      - name: Install Playwright browser
-        working-directory: tests/e2e
-        run: npx playwright install --with-deps chromium
-
-      - name: Start anoa
-        run: |
-          ./build/anoa --headless --port 9222 &
-          echo "BROWSER_PID=$!" >> $GITHUB_ENV
-          timeout 30 bash -c 'until nc -z 127.0.0.1 9222; do sleep 0.5; done'
-
-      - name: Run Playwright tests
-        working-directory: tests/e2e
-        run: npx playwright test
-
-      - name: Run Puppeteer tests
-        working-directory: tests/e2e
-        run: node --test puppeteer.test.js
-
-      - name: Stop anoa
-        if: always()
-        run: kill ${{ env.BROWSER_PID }} || true
-
-  # ── 5. Regression Smoke Tests ─────────────────────────────────────────────
-  smoke-tests:
-    name: Regression Smoke Tests
-    runs-on: ubuntu-22.04
-    needs: e2e-tests
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: desktop
-          arch: linux_gcc_64
-          modules: qtwebchannel qtwebsockets qtpositioning qtwebengine
-          install-deps: true
-          cache: true
-          cache-key-prefix: qt-${{ env.QT_VERSION }}-linux-gcc64
-
-      - name: Install system dependencies
-        run: sudo apt-get install -y libcups2-dev
-
-      - name: Build binary
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=$QT_ROOT_DIR
-          cmake --build build --parallel
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      # smoke.sh runs its node snippets from these directories — a global
-      # npm install is not on Node's ESM resolution path.
-      - name: Install smoke test dependencies
-        run: |
-          (cd tests/integration && npm install)
-          (cd tests/e2e && npm install)
-
-      - name: Run smoke tests
-        run: bash tests/regression/smoke.sh
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        working-directory: test
         env:
-          ANOA_BINARY: ./build/anoa
-
-  # ── 6. Homebrew Tap Templates ───────────────────────────────────────────
-  # Renders .github/homebrew/*.tpl with dummy values and applies the two rules
-  # Homebrew enforces on a tap: a formula's class name and a cask's token must
-  # derive from the file base name. One invalid file makes the whole tap
-  # un-tappable, and v0.7.3..v0.16.0 shipped exactly that because nothing
-  # parsed the rendered output (issue #37). Seconds-cheap: no Qt, no binary.
-  # The same script also runs on the rendered checkout inside both tap
-  # workflows, right before git push.
-  tap-templates:
-    name: Homebrew Tap Templates
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate templates
-        run: bash scripts/validate_homebrew_templates.sh
-
-  # The distro packaging recipes, checked the same way and for the same reason.
-  # Cheaper than the tap check even: no Qt, no network, no build — it compares
-  # the spec and debian/ files against what CMakeLists.txt actually installs
-  # and what Qt floor it declares. ubuntu-22.04 ships rpm, so the spec gets a
-  # real parse here rather than the skip a developer's macOS gets.
-  packaging:
-    name: Packaging Recipes
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install rpm, so the spec is parsed rather than skipped
-        run: sudo apt-get update && sudo apt-get install -y rpm
-
-      - name: Validate packaging recipes
-        run: bash scripts/validate_packaging.sh
+          ANOA_BIN: ${{ github.workspace }}/${{ matrix.bin }}
+          NO_AT_BRIDGE: 1
+        # Headless suites run with no DISPLAY (anoa starts a private Xvfb); only the windowed run uses xvfb-run.
+        run: |
+          unset DISPLAY
+          node transport.mjs
+          node --test --test-timeout=60000 agent_cli.test.mjs
+          node --test --test-timeout=60000 v1compat.test.mjs
+          node --test --test-timeout=60000 cookies_import.test.mjs
+          npx vitest run
+          node mcp_stdio.mjs
+          node phase3.mjs
+          node sweep.mjs
+          node screencast.mjs
+          node viewer.mjs
+          node inspect.mjs
+          node remote.mjs
+          node parallel.mjs
+          node terminal.mjs
+          ANOA_HEADLESS=1 node smoke.mjs
+          ANOA_HEADLESS=1 node playwright.mjs
+          xvfb-run -a -s '-screen 0 1600x1200x24' dbus-run-session -- sh -c 'node smoke.mjs && node playwright.mjs && ANOA_HEADLESS=0 node screencast.mjs'

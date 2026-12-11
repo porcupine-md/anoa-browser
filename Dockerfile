@@ -1,125 +1,60 @@
-# anoa in a container: a headless browser with a CDP endpoint and the agent CLI.
+# anoa in a container: a headless WebKit browser with CDP, MCP, /view and the agent CLI on one port.
 #
-# Built from the published release tarball rather than from source. The tarball
-# is what users actually get, so an image built from it exercises the same
-# artifact — and the alternative is compiling Qt WebEngine, which turns a
-# one-minute build into an hour.
+#   docker build -t anoa --build-arg ANOA_VERSION=v2.0.0 .
+#   docker run --rm -p 9222:9222 anoa            # the token is in `docker logs`
+#   docker exec <container> anoa open example.com --token <token>
 #
-#   docker build -t anoa .
-#   docker run --rm -p 9222:9222 anoa
-#   docker run --rm anoa open example.com     # one-shot, needs a browser first
-#
-# The bundle carries its own Qt. The packages below are the system libraries
-# Chromium dlopen()s regardless — they resolve outside the bundle's RPATH, so
-# they cannot be vendored with it.
+# Installs the published release tarball, checked against the release's SHA256SUMS: the
+# artifact users download is the artifact in the image. test/container.local.Dockerfile is
+# the same image built from a checkout (for testing before a release); keep the two in step.
 
 FROM debian:12-slim
 
-# Pinned at build time so an image is reproducible. `latest` is resolved by the
-# workflow, not here — a Dockerfile that silently changes what it installs is a
-# Dockerfile you cannot roll back.
-ARG ANOA_VERSION=latest
-ARG TARGETARCH=amd64
-
+# WebKitGTK + GTK, and Xvfb: under --headless with no DISPLAY anoa starts its own.
 # hadolint ignore=DL3008
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates \
-        curl \
-        # Chromium's own dependencies. Missing any of these fails at *runtime*
-        # with a dlopen error rather than at build, so they are listed
-        # explicitly instead of trusting a meta-package.
-        libnss3 \
-        libnspr4 \
-        libxcomposite1 \
-        libxdamage1 \
-        libxrandr2 \
-        libxkbcommon0 \
-        libxkbfile1 \
-        libdrm2 \
-        libasound2 \
-        libcups2 \
-        libatk1.0-0 \
-        libatk-bridge2.0-0 \
-        libatspi2.0-0 \
-        libxshmfence1 \
-        libglib2.0-0 \
-        # The GL stack comes from the host, never from the bundle: libGL and
-        # friends are dispatch layers that load *this* machine's driver, and a
-        # vendored copy looks for one that is not here.
-        libgl1 \
-        libglx-mesa0 \
-        libegl1 \
-        libgbm1 \
-        libfontconfig1 \
-        libfreetype6 \
-        libdbus-1-3 \
-        # Without a font nothing renders as text — screenshots come back as
-        # boxes, which looks like a broken browser rather than a missing font.
-        fonts-liberation \
-        fonts-noto-color-emoji \
-    ; \
+        libwebkit2gtk-4.1-0 libgtk-3-0 xvfb xauth fonts-dejavu-core ca-certificates curl; \
     rm -rf /var/lib/apt/lists/*
 
-# Only x86_64 is published today; fail loudly on anything else rather than
-# producing an image that dies on first run.
+# Pin a version (v2.0.0 or 2.0.0) for a reproducible image; container.yml always passes one.
+ARG ANOA_VERSION=latest
+ARG ANOA_REPO=porcupine-md/anoa-browser
+# Test-only: fetch <url>/<asset> and <url>/SHA256SUMS from somewhere else (a fake release).
+ARG ANOA_BASE_URL=
+ARG TARGETARCH
 RUN set -eux; \
-    case "${TARGETARCH}" in \
-        amd64) asset="anoa-linux-x86_64.tar.gz" ;; \
-        *) echo "no published bundle for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+        amd64) asset=anoa-linux-x86_64.tar.gz ;; \
+        arm64) asset=anoa-linux-aarch64.tar.gz ;; \
+        *) echo "no anoa release for $arch" >&2; exit 1 ;; \
     esac; \
-    if [ "${ANOA_VERSION}" = "latest" ]; then \
-        # No -m1: it closes the pipe on the first match and curl exits 23
-        # writing the remainder. Harmless under sh, fatal under pipefail —
-        # which is exactly how this broke in container.yml.
-        version="$(curl -fsSL https://api.github.com/repos/porcupine-md/anoa-browser/releases/latest \
-                   | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')"; \
-    else \
-        version="${ANOA_VERSION}"; \
-    fi; \
-    case "${version}" in v*) ;; *) version="v${version}" ;; esac; \
-    echo "installing anoa ${version}"; \
-    curl -fsSL -o /tmp/anoa.tar.gz \
-        "https://github.com/porcupine-md/anoa-browser/releases/download/${version}/${asset}"; \
-    # A 404 arrives as an HTML page and tar would blame a truncated archive.
-    head -c2 /tmp/anoa.tar.gz | od -An -tx1 | tr -d ' \n' | grep -q '^1f8b'; \
-    mkdir -p /opt; \
-    tar xzf /tmp/anoa.tar.gz -C /opt; \
-    rm /tmp/anoa.tar.gz; \
-    # The launcher, never the raw binary: it is what sets LD_LIBRARY_PATH and
-    # the QtWebEngine paths that make the bundle self-contained.
-    ln -sf /opt/anoa/anoa.sh /usr/local/bin/anoa; \
-    anoa --version
+    case "$ANOA_VERSION" in \
+        latest) base="https://github.com/${ANOA_REPO}/releases/latest/download" ;; \
+        v*) base="https://github.com/${ANOA_REPO}/releases/download/${ANOA_VERSION}" ;; \
+        *) base="https://github.com/${ANOA_REPO}/releases/download/v${ANOA_VERSION}" ;; \
+    esac; \
+    if [ -n "$ANOA_BASE_URL" ]; then base="${ANOA_BASE_URL%/}"; fi; \
+    tmp="$(mktemp -d)"; cd "$tmp"; \
+    curl -fsSL --retry 3 -o "$asset" "$base/$asset"; \
+    curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"; \
+    grep " \*\?${asset}\$" SHA256SUMS | sha256sum -c -; \
+    tar -xzf "$asset" anoa; \
+    install -m 0755 anoa /usr/local/bin/anoa; \
+    cd /; rm -rf "$tmp"
 
-# Chromium's sandbox needs privileges a default container does not have, and
-# asking users to run --privileged is worse than turning it off inside an
-# already-isolated container.
-# Qt prints a four-line complaint on *every* invocation when the locale is not
-# UTF-8, which lands in the middle of anything a caller captures.
-ENV LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8
-
-# --disable-dev-shm-usage: Docker gives a container a 64 MB /dev/shm, and
-# Chromium keeps its renderer shared memory there. Heavy pages (github.com,
-# detik.com) exhaust it and the renderer stalls without crashing: the page
-# never finishes loading and every Runtime.evaluate times out, which agents
-# saw as "could not install the page helper" (issue #64). The flag moves that
-# memory to /tmp, so the image works without the user knowing --shm-size.
-ENV QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox --disable-dev-shm-usage"
-
-# Not root. Chromium refuses to start as root without --no-sandbox anyway, and
-# an image whose browser runs as root is a browser that renders untrusted pages
-# as root.
-RUN useradd --create-home --uid 1000 anoa
+# ── From here on identical to test/container.local.Dockerfile ──
+# NO_AT_BRIDGE: no accessibility bus in a container, and GTK warns about it on every start.
+ENV LANG=C.UTF-8 NO_AT_BRIDGE=1
+# Not root: the browser renders untrusted pages.
+RUN useradd --create-home --uid 1000 anoa && anoa --version
 USER anoa
 WORKDIR /home/anoa
-
 EXPOSE 9222
-
-# Listening on all interfaces so `-p 9222:9222` reaches it, which is why it is
-# never unauthenticated by default: `--auth-token auto` makes a fresh token at
-# every start and prints it, with a /setup URL that has it filled in, as the
-# first `anoa:` lines of `docker logs`. Pass your own --auth-token to pin one.
+# Listening on every interface so `-p 9222:9222` reaches it, hence never without a token:
+# `--auth-token auto` makes one at every start and prints it (`  token  <hex>`) with the /view
+# and /mcp links in `docker logs`. Pass your own `--auth-token <secret>` to pin one.
 ENTRYPOINT ["anoa"]
-CMD ["--headless", "--no-sandbox", "--port", "9222", "--auth-token", "auto"]
+CMD ["--headless", "--port", "9222", "--bind", "0.0.0.0", "--auth-token", "auto"]

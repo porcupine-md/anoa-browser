@@ -1,34 +1,33 @@
 name: Container
 
+# ghcr.io/<owner>/<repo>:<version> and :latest, built from the release tarball (./Dockerfile),
+# tested with test/container_e2e.sh before anything is pushed.
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'Dockerfile'
-      - '.github/workflows/container.yml'
-      - 'tests/e2e/container_e2e.sh'
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'anoa release to build the image from (e.g. v0.6.0, or "latest")'
-        required: false
-        default: 'latest'
-  # Every release gets an image tagged with the same version — the trigger that
-  # matters, since a release without an image is the case people actually hit.
-  #
-  # It hangs off the Release workflow finishing, NOT off `release: published`,
-  # and that is not a style choice. Our releases are created by the Release
-  # workflow using GITHUB_TOKEN, and GitHub deliberately does not raise events
-  # for actions taken with that token — an anti-recursion rule. A `release`
-  # trigger here would therefore never fire even once; it did not, across every
-  # release this repository has cut.
+  # Every release gets an image. Chained off the Release workflow rather than `release:
+  # published`, because a release created with GITHUB_TOKEN raises no events (GitHub's
+  # anti-recursion rule): a `release` trigger alone would never fire for our releases.
   workflow_run:
     workflows: [Release]
     types: [completed]
-
-  # Kept for a release published by hand, where the token rule does not apply.
+  # A release published by hand (the token rule does not apply there).
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'anoa release to put in the image (e.g. v2.0.0, or "latest")'
+        required: false
+        default: 'latest'
+      push:
+        description: 'Push to the registry (off = build and test only)'
+        type: boolean
+        default: true
+  # Changes to the image itself: build it from source and test it, push nothing.
+  pull_request:
+    paths: ['Dockerfile', 'test/container.local.Dockerfile', 'test/container_e2e.sh', '.github/workflows/container.yml']
+  push:
+    branches: [master]
+    paths: ['Dockerfile', 'test/container.local.Dockerfile', 'test/container_e2e.sh', '.github/workflows/container.yml']
 
 permissions:
   contents: read
@@ -39,75 +38,90 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build:
-    name: Build, test, and publish
+  # Before a release exists (and on every change to the image): the same runtime image with
+  # anoa built from this checkout.
+  from-source:
+    name: Image from source (test only)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
-    # A chained run must not publish anything when the release it is chained to
-    # failed; every other trigger has nothing to check.
-    if: >-
-      github.event_name != 'workflow_run'
-      || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: test/container.local.Dockerfile
+          load: true
+          tags: anoa:test
+          cache-from: type=gha,scope=from-source
+          cache-to: type=gha,mode=max,scope=from-source
+      - name: Test the image
+        run: test/container_e2e.sh anoa:test
 
+  release:
+    name: Build, test, publish
+    # A chained run publishes nothing when the release it follows failed or was a manual dry run
+    # (a dry run creates no release).
+    if: >-
+      github.event_name == 'release'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      # Which anoa release goes in the image. A release event pins to that
-      # release; a manual run takes the input; a branch push takes the latest.
-      # Never left implicit — an image whose contents depend on when it was
-      # built is an image nobody can reproduce.
+      # Which release goes in the image, never left implicit.
       - name: Resolve the anoa version
         id: version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          case "${{ github.event_name }}" in
-            release) v="${{ github.event.release.tag_name }}" ;;
-            workflow_dispatch) v="${{ inputs.version }}" ;;
-            # Chained off Release: the release it just published is the latest,
-            # so resolving `latest` below names exactly the right version.
-            workflow_run) v="latest" ;;
-            *) v="latest" ;;
+          case "$EVENT" in
+            release) v="$RELEASE_TAG" ;;
+            # For a tag push, head_branch is the tag name.
+            workflow_run) v="$RUN_TAG" ;;
+            *) v="${INPUT_VERSION:-latest}" ;;
           esac
-          if [ "$v" = "latest" ]; then
-            # Not `curl | grep -m1`: grep exits on the first match, curl dies
-            # writing the rest of the body, and pipefail made that exit 23 —
-            # every chained run since v0.7.0 failed here, before building
-            # anything. gh is on the runner and uses GITHUB_TOKEN, so this is
-            # also not subject to the unauthenticated rate limit.
-            v="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          if [ "$v" = latest ]; then
+            v="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           fi
-          [ -n "$v" ] || { echo "::error::could not resolve an anoa version"; exit 1; }
-          echo "anoa=$v" >> "$GITHUB_OUTPUT"
-          echo "resolved to $v"
+          case "$v" in v*) ;; *) v="v$v" ;; esac
+          gh release view "$v" --repo "$GITHUB_REPOSITORY" >/dev/null
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          echo "tag=$v" >> "$GITHUB_OUTPUT"
+          echo "version=${v#v}" >> "$GITHUB_OUTPUT"
+          # :latest only moves when this is the latest release (not for a rebuild of an old one).
+          if [ "$v" = "$latest" ]; then echo "is_latest=true" >> "$GITHUB_OUTPUT"; else echo "is_latest=false" >> "$GITHUB_OUTPUT"; fi
+          echo "anoa $v (latest release: $latest)"
 
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
-      # Built and loaded locally first, then tested, then pushed. Pushing an
-      # untested image and testing it afterwards means a broken image was
-      # public for the length of the test.
-      - name: Build
+      # Built and loaded first, then tested, then pushed: a broken image is never public.
+      - name: Build (amd64, for the test)
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
           tags: anoa:test
-          build-args: |
-            ANOA_VERSION=${{ steps.version.outputs.anoa }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: ANOA_VERSION=${{ steps.version.outputs.tag }}
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,mode=max,scope=release
 
       - name: Test the image
-        run: |
-          chmod +x tests/e2e/container_e2e.sh
-          CONTAINER_ENGINE=docker tests/e2e/container_e2e.sh anoa:test
+        run: test/container_e2e.sh anoa:test
 
-      # Everything below only runs once the image has proved itself, and only
-      # where a push makes sense — a pull request from a fork has no
-      # credentials and should not be publishing anything.
       - name: Log in to the registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'workflow_dispatch' || inputs.push
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -115,38 +129,41 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Tags and labels
-        if: github.event_name != 'pull_request'
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=${{ steps.version.outputs.anoa }}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' || github.event_name == 'workflow_run' }}
-            type=raw,value=edge,enable=${{ github.event_name == 'push' }}
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=latest,enable=${{ steps.version.outputs.is_latest }}
           labels: |
             org.opencontainers.image.title=anoa
-            org.opencontainers.image.description=Headless browser with CDP and an agent CLI
-            org.opencontainers.image.version=${{ steps.version.outputs.anoa }}
+            org.opencontainers.image.description=Headless WebKit browser with CDP, MCP and an agent CLI
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
-      - name: Push
-        if: github.event_name != 'pull_request'
+      # arm64 is built under QEMU from the aarch64 release tarball (only amd64 is run by the test).
+      - name: Push (amd64 + arm64)
+        if: github.event_name != 'workflow_dispatch' || inputs.push
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            ANOA_VERSION=${{ steps.version.outputs.anoa }}
-          cache-from: type=gha
+          build-args: ANOA_VERSION=${{ steps.version.outputs.tag }}
+          cache-from: type=gha,scope=release
 
       - name: Summary
         if: always()
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
             echo "### Container image"
             echo
-            echo "- anoa version: \`${{ steps.version.outputs.anoa }}\`"
-            echo "- tags: \`${{ steps.meta.outputs.tags || 'not pushed' }}\`"
+            echo "- anoa: \`${TAG:-unresolved}\`"
+            echo "- tags:"
+            while read -r t; do echo "  - $t"; done <<< "${TAGS:-none}"
           } >> "$GITHUB_STEP_SUMMARY"

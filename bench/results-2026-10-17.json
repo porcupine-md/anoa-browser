@@ -1,0 +1,145 @@
+{
+  "meta": {
+    "machine": "arm64 \u00b7 macOS 26.6.2",
+    "cpu": "Apple M4",
+    "ram_gb": 16,
+    "anoa_engine": "anoa-engine 0.1.1",
+    "playwright": "1.64.0",
+    "browser_use": "0.13.11",
+    "runs": {
+      "cold": 10,
+      "snapshot": 30,
+      "flow": 15
+    },
+    "date": "2026-10-17 19:16",
+    "install_mb": {
+      "anoa-engine": 1.0,
+      "Playwright": 336.8,
+      "browser-use": 368.6
+    }
+  },
+  "results": [
+    {
+      "tool": "anoa-engine",
+      "cold_start": {
+        "n": 10,
+        "median_ms": 184.6,
+        "p95_ms": 238.1,
+        "min_ms": 182.2,
+        "mean_ms": 190.7
+      },
+      "snapshot_fixture": {
+        "n": 30,
+        "median_ms": 6.6,
+        "p95_ms": 7.8,
+        "min_ms": 5.8,
+        "mean_ms": 6.7,
+        "chars": 2448
+      },
+      "snapshot_fixture_exec": {
+        "per_op_ms": 1.0
+      },
+      "snapshot_real": {
+        "n": 30,
+        "median_ms": 7.6,
+        "p95_ms": 10.3,
+        "min_ms": 7.0,
+        "mean_ms": 8.0,
+        "chars": 7699
+      },
+      "snapshot_real_exec": {
+        "per_op_ms": 2.1
+      },
+      "memory_mb": 270.5,
+      "flow": {
+        "n": 15,
+        "median_ms": 70.8,
+        "p95_ms": 80.5,
+        "min_ms": 69.5,
+        "mean_ms": 74.6
+      },
+      "flow_exec": {
+        "n": 15,
+        "median_ms": 50.0,
+        "p95_ms": 50.8,
+        "min_ms": 49.4,
+        "mean_ms": 50.2
+      }
+    },
+    {
+      "tool": "Playwright",
+      "cold_start": {
+        "n": 10,
+        "median_ms": 77.1,
+        "p95_ms": 373.2,
+        "min_ms": 74.4,
+        "mean_ms": 108.4
+      },
+      "cold_start_with_driver": {
+        "n": 10,
+        "median_ms": 213.4,
+        "p95_ms": 218.6,
+        "min_ms": 209.1,
+        "mean_ms": 213.8
+      },
+      "snapshot_fixture": {
+        "n": 30,
+        "median_ms": 3.2,
+        "p95_ms": 5.4,
+        "min_ms": 2.8,
+        "mean_ms": 3.5,
+        "chars": 6147
+      },
+      "snapshot_real": {
+        "n": 30,
+        "median_ms": 10.8,
+        "p95_ms": 14.1,
+        "min_ms": 9.8,
+        "mean_ms": 11.1,
+        "chars": 39579
+      },
+      "memory_mb": 279.7,
+      "flow": {
+        "n": 15,
+        "median_ms": 40.0,
+        "p95_ms": 40.8,
+        "min_ms": 39.7,
+        "mean_ms": 41.3
+      }
+    },
+    {
+      "tool": "browser-use",
+      "cold_start": {
+        "n": 10,
+        "median_ms": 404.7,
+        "p95_ms": 709.3,
+        "min_ms": 389.8,
+        "mean_ms": 433.3
+      },
+      "snapshot_fixture": {
+        "n": 30,
+        "median_ms": 24.4,
+        "p95_ms": 55.9,
+        "min_ms": 23.4,
+        "mean_ms": 27.4,
+        "chars": 4683
+      },
+      "snapshot_real": {
+        "n": 30,
+        "median_ms": 58.6,
+        "p95_ms": 146.0,
+        "min_ms": 57.3,
+        "mean_ms": 75.6,
+        "chars": 12909
+      },
+      "memory_mb": 1108.4,
+      "flow": {
+        "n": 15,
+        "median_ms": 908.2,
+        "p95_ms": 1862.4,
+        "min_ms": 882.6,
+        "mean_ms": 1044.4
+      }
+    }
+  ]
+}
