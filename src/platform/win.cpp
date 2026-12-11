@@ -417,7 +417,10 @@ void createTab(NewTab req, std::function<void(std::string)> done) {
     auto* t = new WinTab;
     gTabs.emplace_back(t);
     HINSTANCE inst = GetModuleHandleW(nullptr);
-    t->hwnd = CreateWindowW(L"anoa", L"anoa", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, gLaunch.width, gLaunch.height + (gBrowser.headless ? 0 : kBar),
+    // --width/--height are the page's size, as in v1: grow the window by its frame and title bar.
+    RECT frame{0, 0, gLaunch.width, gLaunch.height + (gBrowser.headless ? 0 : kBar)};
+    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    t->hwnd = CreateWindowW(L"anoa", L"anoa", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, frame.right - frame.left, frame.bottom - frame.top,
                             nullptr, nullptr, inst, nullptr);
     SetWindowLongPtrW(t->hwnd, GWLP_USERDATA, (LONG_PTR)t);
     if (!gBrowser.headless) {

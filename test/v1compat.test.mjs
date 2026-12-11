@@ -129,7 +129,8 @@ describe('--config (v1 JSON / INI; the command line wins)', () => {
     try {
       assert.match(b.err, /ignoring unknown key 'maxTabs'/);
       assert.equal(await b.out('eval', 'innerWidth + "x" + innerHeight'), '900x600');
-      assert.ok(existsSync(join(dir, 'data')), 'profileDir used as the data dir');
+      // macOS keeps a profile in WebKit's own store (by identifier), so only Linux and Windows have the folder.
+      if (process.platform !== 'darwin') assert.ok(existsSync(join(dir, 'data')), 'profileDir used as the data dir');
     } finally { await b.close(); }
   });
 
@@ -170,7 +171,10 @@ describe('--profile / --profile-dir / --ephemeral', () => {
     const args = ['--profile-dir', dir, '--profile', 'work', '--port', String(port)];
     let b = await browser(args, port, { cwd });
     try { await setCookie(b); } finally { await b.close(); }
-    assert.ok(existsSync(join(dir, 'profiles', 'work')), 'profile directory created on first use');
+    // Where the profile lives on disk is the engine's: <dir>/profiles/<name> (WebKitGTK), WebView2's
+    // <dir>/EBWebView/<name>, and nowhere under <dir> on macOS (WKWebsiteDataStore by identifier).
+    const onDisk = { linux: join(dir, 'profiles', 'work'), win32: join(dir, 'EBWebView', 'work') }[process.platform];
+    if (onDisk) assert.ok(existsSync(onDisk), `profile directory created on first use (${onDisk})`);
     assert.deepEqual(readdirSync(cwd), [], 'nothing written to the working directory');
     b = await browser(args, port, { cwd });
     try {
@@ -211,7 +215,8 @@ describe('--proxy / --proxy-bypass', () => {
     } finally { await b.close(); }
   });
 
-  it('without a bypass, the local site is reached through the proxy too', async () => {
+  // WebKitGTK proxies loopback too; WebView2 (like Chrome, and v1) and macOS never send loopback through a proxy.
+  it('without a bypass, the local site is reached through the proxy too (Linux)', { skip: process.platform !== 'linux' }, async () => {
     const port = await freePort();
     const b = await browser([`--proxy=http://127.0.0.1:${proxyPort}`, '--port', String(port), `--user-data-dir=${tmp('anoa-v1-px2-')}`], port);
     try {

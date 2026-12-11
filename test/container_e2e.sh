@@ -27,6 +27,7 @@ finish() {
   [ "$failed" = 0 ]; exit
 }
 # shellcheck disable=SC2317  # reached through the trap
+# shellcheck disable=SC2329  # invoked by the trap below
 cleanup() { "${ENGINE[@]}" rm -f "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT INT TERM
 
