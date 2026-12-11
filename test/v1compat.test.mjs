@@ -253,10 +253,12 @@ describe('/render and v1 MCP tool names', () => {
   it('/render and /render/ redirect to /view with the query (token included)', async () => {
     for (const p of ['/render?token=s3cret&tab=t1', '/render/?token=s3cret&tab=t1']) {
       const r = await fetch(url(p), { redirect: 'manual' });
+      await r.arrayBuffer();   // an unread body trips undici (assert(!this.paused)) when the server closes, on Windows
       assert.equal(r.status, 302, p);
       assert.equal(r.headers.get('location'), '/view?token=s3cret&tab=t1');
     }
     const r = await fetch(url('/render?token=s3cret'));
+    await r.arrayBuffer();
     assert.equal(r.status, 200);
     assert.equal(new URL(r.url).pathname, '/view');
   });
