@@ -11,7 +11,10 @@ endif()
 # `anoa terminal` (POSIX only: termios, SIGWINCH).
 set(TERMINAL src/terminal/term.cpp src/terminal/input.cpp src/terminal/render.cpp src/terminal/viewer.cpp)
 
-set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp)
+# `anoa cookies import` / `--import`: reads other browsers' cookie stores.
+set(IMPORT src/import/cookies_import.cpp src/import/chrome_crypt.cpp src/import/crypto.cpp)
+
+set(CORE src/main.cpp src/cdp.cpp src/tab.cpp src/server.cpp src/agent/transport.cpp src/agent/selftest.cpp src/agent/cli.cpp src/agent/help.cpp src/mcp/tools.cpp src/mcp/server.cpp ${IMPORT})
 
 if(APPLE)
   enable_language(OBJCXX)
@@ -56,12 +59,22 @@ elseif(WIN32)
     set(WV2_ARCH arm64)
   endif()
   add_executable(anoa src/main.cpp src/cdp.cpp src/tab.cpp src/agent/transport.cpp src/agent/cli.cpp src/agent/help.cpp
-                 src/mcp/tools.cpp src/mcp/server.cpp src/platform/win.cpp)
+                 src/mcp/tools.cpp src/mcp/server.cpp src/platform/win.cpp ${IMPORT})
   target_include_directories(anoa PRIVATE ${WV2_DIR}/build/native/include)
-  target_link_libraries(anoa ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32)
+  target_link_libraries(anoa ${WV2_DIR}/build/native/${WV2_ARCH}/WebView2LoaderStatic.lib ws2_32 shlwapi version ole32 shell32 user32 crypt32 bcrypt)
   target_compile_definitions(anoa PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
   target_compile_options(anoa PRIVATE /utf-8 /bigobj)
 endif()
+
+# SQLite, vendored (amalgamation 3.55.0, third_party/sqlite) so reading Firefox and Chrome cookie stores needs no system
+# library on any OS. The only C in the tree; made after the platform block so MSVC gives it the same static CRT.
+enable_language(C)
+add_library(anoa_sqlite STATIC third_party/sqlite/sqlite3.c)
+target_compile_definitions(anoa_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(anoa_sqlite PRIVATE Threads::Threads)
+endif()
+target_link_libraries(anoa anoa_sqlite)
 
 # Unit tests of the terminal viewer's pure parts (input parser, renderers, PNG decoder, cell map):
 #   cmake --build build --target terminal-unit && ./build/terminal-unit
@@ -72,5 +85,15 @@ if(UNIX AND EXISTS ${CMAKE_SOURCE_DIR}/test/terminal_unit.cpp)
     target_link_libraries(terminal-unit z)
   else()
     target_link_libraries(terminal-unit ZLIB::ZLIB)
+  endif()
+endif()
+
+# Unit tests of the cookie importer's decoders (Chrome v10 + hash prefix, Firefox, Safari binarycookies, the crypto):
+#   cmake --build build --target import-unit && ./build/import-unit
+if(EXISTS ${CMAKE_SOURCE_DIR}/test/import_unit.cpp)
+  add_executable(import-unit EXCLUDE_FROM_ALL test/import_unit.cpp ${IMPORT})
+  target_link_libraries(import-unit anoa_sqlite)
+  if(WIN32)
+    target_link_libraries(import-unit crypt32 bcrypt)
   endif()
 endif()
