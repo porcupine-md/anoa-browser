@@ -49,7 +49,7 @@ jobs:
   macos:
     name: macOS universal (x86_64 + arm64)
     needs: version
-    runs-on: macos-14
+    runs-on: macos-latest   # macos-14 is refused at once (retired image); the deployment target stays 14.0 (CMakeLists.txt)
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
