@@ -486,7 +486,9 @@ step('tab new --profile keeps its storage', null, null, async (_, S, name) => {
   const n = `prof-${name}`, p = `p-${name}`;
   try {
     ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
-    probe(`(document.cookie = "pc=${name}; max-age=3600", localStorage.setItem("pk", "${name}"), 1)`, n);
+    // A new WebView2 profile takes a moment to start: until the tab has left about:blank, a cookie is refused there.
+    assert.ok(await until(() => probe(`location.href !== "about:blank" && (document.cookie = "pc=${name}; max-age=3600", localStorage.setItem("pk", "${name}"), 1)`, n) === 1, 5000),
+              'the profile tab never reached its page');
     anoa('tab', 'close', n);
     ok(await S.call(['tab', 'new', INDEX, '--name', n, '--profile', p], 'browser_tab', { action: 'new', target: INDEX, name: n, profile: p }));
     // WebView2 shuts a profile down with its last tab and writes cookies out asynchronously; reopened at once, its
