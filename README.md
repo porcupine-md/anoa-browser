@@ -257,7 +257,8 @@ keeps the data itself: one store for the default profile, one per named profile 
 `anoa cookies import <browser>` copies the cookies of a browser installed on this machine into the running anoa,
 so sites stay signed in. `--from-profile <name|path>` picks another profile than the browser's default, `--domain
 <domain>` keeps only that domain and its subdomains. At launch, `--import <browser>[:<profile>]` does the same
-(on Windows it needs `--port`). The source store is read from a copy and never written.
+before the first page loads (on Windows it needs `--port`, and runs just after start, so the very first page may
+load without them; the next request has them). The source store is read from a copy and never written.
 
 | Browser | Linux | macOS | Windows |
 |---|---|---|---|

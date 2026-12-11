@@ -219,7 +219,7 @@ describe('cookies import', () => {
     assert.match(await siteSees(), /ff_visible=fox1/);
   });
 
-  it('--import at launch: the first page load already carries the cookies', async () => {
+  it('--import at launch: the first page load already carries the cookies (Windows: the next one)', async () => {
     const p2 = await freePort();
     const before = seen.length;
     const b = await startBrowser(['--import', 'firefox', `${SITE}/first`], p2);
@@ -227,8 +227,19 @@ describe('cookies import', () => {
       for (let i = 0; !seen.slice(before).some(s => s.path === '/first') && i < 100; i++) await sleep(100);
       const first = seen.slice(before).find(s => s.path === '/first');
       assert.ok(first, 'the start url was never requested');
-      assert.match(first.cookie, /ff_visible=fox1/);
-      assert.match(first.cookie, /ff_httponly=fox2/);
+      if (process.platform === 'win32') {
+        // WebView2's store is reached through its CDP once the browser is up, so the first page may beat the import:
+        // the next request carries the cookies.
+        for (let i = 0; !/imported 2 cookies from Firefox/.test(b.log()) && i < 100; i++) await sleep(100);
+        const at = seen.length;
+        assert.equal((await run(['open', `${SITE}/second`, '--port', String(p2)])).code, 0);
+        const second = seen.slice(at).find(s => s.path === '/second');
+        assert.match(second.cookie, /ff_visible=fox1/);
+        assert.match(second.cookie, /ff_httponly=fox2/);
+      } else {
+        assert.match(first.cookie, /ff_visible=fox1/);
+        assert.match(first.cookie, /ff_httponly=fox2/);
+      }
       assert.match(b.log(), /imported 2 cookies from Firefox/);
     } finally { b.proc.kill('SIGKILL'); }
   });

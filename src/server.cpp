@@ -206,7 +206,7 @@ void serve(int fd) {
     if (upgrade != "websocket") {
         platform::post([c, path, query, host] { http(c, path, query, host); });
         // The UI thread answers and shuts the socket down; wait for that before closing the fd.
-        while (::recv(fd, tmp, sizeof tmp, 0) > 0) {}
+        for (ssize_t n; (n = ::recv(fd, tmp, sizeof tmp, 0)) > 0 || (n < 0 && errno == EINTR);) {}
         ::close(fd);
         return;
     }

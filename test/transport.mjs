@@ -38,12 +38,15 @@ await step('--auth-token guards /json and the WebSocket', async () => {
   try {
     const port = await b.port;
     const base = `http://127.0.0.1:${port}`;
-    assert.equal((await fetch(`${base}/json/version`)).status, 401);
-    assert.equal((await fetch(`${base}/json/version`, { headers: { authorization: 'Bearer wrong' } })).status, 401);
+    // Every body is read before the next request: undici mishandles an unread one when the server closes
+    // (macOS: "other side closed" on the next fetch; Windows: assert(!this.paused)).
+    const status = async (url, init) => { const r = await fetch(url, init); await r.arrayBuffer(); return r.status; };
+    assert.equal(await status(`${base}/json/version`), 401);
+    assert.equal(await status(`${base}/json/version`, { headers: { authorization: 'Bearer wrong' } }), 401);
     const ok = await fetch(`${base}/json/version`, { headers: { authorization: 'Bearer s3cret' } });
     assert.equal(ok.status, 200);
-    assert.equal((await fetch(`${base}/json/list?token=s3cret`)).status, 200);
     const { webSocketDebuggerUrl } = await ok.json();
+    assert.equal(await status(`${base}/json/list?token=s3cret`), 200);
     await assert.rejects(puppeteer.connect({ browserWSEndpoint: webSocketDebuggerUrl }));
     const browser = await puppeteer.connect({ browserWSEndpoint: webSocketDebuggerUrl, headers: { authorization: 'Bearer s3cret' } });
     const page = (await browser.pages())[0];
