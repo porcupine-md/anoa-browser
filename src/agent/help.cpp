@@ -22,7 +22,19 @@ const Group kGroups[] = {
                                        machine a token is always required (one is made if missing)
     --quiet                            no startup banner (the DevTools line stays)
     --user-data-dir <dir>              keep the default profile somewhere else
+                                       (alias: --profile-dir)
+    --profile <name>                   use a named profile, created on first use
+    --ephemeral                        write nothing to disk: cookies and storage go with the browser
+    --proxy <url>                      route through a proxy: host:port, http://, https://, socks5://
+                                       (socks4:// but on macOS; user:pass@ but on Windows)
+    --proxy-bypass <host,…>            hosts that skip the proxy (*.internal works)
+    --width <px> / --height <px>       the first window's viewport (default 1280x800)
+    --download-dir <dir>               where downloads go (default ~/Downloads)
+    --config <file.json|file.ini>      anoa v1's config file (port, headless, authToken, profileDir,
+                                       profileName, width, height, proxy, proxyBypass, ephemeral,
+                                       downloadDir); the command line wins
     --remote-allow-origins <o,…|*>     allow WebSocket clients that send an Origin
+    --no-sandbox, --max-renderers <n>  accepted from anoa v1, no effect
 
   The browser is the session. Every command below attaches to one that is
   already running and leaves it running, so the page, the cookies and the
@@ -139,6 +151,8 @@ const Group kGroups[] = {
                                        browser — headless, serving CDP, MCP and /view on
                                        that port until the terminal quits
       --token <secret>                 the browser's token (or $ANOA_TOKEN)
+      --term-host, --term-port, --term-token
+                                       anoa v1's names for --host, --port, --token
       --auth-token <secret|auto>       the token to require when this command is the browser
       --cdp <url>                      any CDP endpoint instead: http://host:port (first page)
                                        or ws://…/devtools/page/<id>
@@ -149,7 +163,8 @@ const Group kGroups[] = {
       --tab <id|name>                  start on this tab (default: the active one)
       --fit / --no-fit                 shape the page to the terminal (default: on when this
                                        command is the browser, off when attached)
-      --headed                         when this command is the browser, also show its window
+      --headed                         when this command is the browser, also show its window;
+                                       the browser options (--profile, --proxy, …) apply then too
 
   Keys: Ctrl-L address · Ctrl-R reload · Alt-←/→ back/forward · Ctrl-N next tab ·
   Ctrl-B status bar · Ctrl-G server links · Ctrl-D/Ctrl-X finish/cancel a handoff ·
@@ -161,6 +176,7 @@ const Group kGroups[] = {
   anoa exec [file]              run many commands on one connection; `-` or
                                        no argument reads them from stdin
   anoa mcp                      serve every command as an MCP tool over stdio
+                                       (starting a browser, it takes the browser options)
   anoa close                    stop the browser; returns once it is gone
 
   Add --json to any command for machine-readable output.
