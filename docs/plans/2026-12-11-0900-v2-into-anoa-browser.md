@@ -99,10 +99,26 @@ Apple notarization answers **403 "A required agreement is missing or has expired
 | 5 | anoa-browser `v2` | README (+ "Upgrading from v1"), docs/BUILDING.md, pages, llms.txt | E |
 | 6 | | dry-run release (`workflow_dispatch`), PR → `master`, tag `v2.0.0`, verify every channel (tap, GHCR, install script on Linux/macOS, OBS if creds) | |
 
-## 9. Decisions for the owner
+## 9. Owner's decisions (2026-12-11)
 
-1. History: merge as in §2 (no force-push, both histories kept) — or replace `master` outright (force-push)?
-2. Channels for 2.0.0: drop AppImage and the Homebrew Linux formula? OBS/E2B now or later (their secrets are not set)?
-3. v1 flags: `--config`, `--proxy`, `--profile/--ephemeral` — port now or refuse with a message in 2.0.0?
-4. anoa-engine repo after the move: archive with a pointer?
-5. Jonggrang tooling dirs on `master`: drop (kept on `v1`)?
+1. **All code is replaced** by anoa-engine's: v1 code is gone from `master` (it lives on in branch `v1`). Done as the
+   §2 merge (tree = anoa-engine, no force-push, both histories reachable).
+2. **Channels for 2.0.0:** GitHub Release, Homebrew **cask for macOS** (required), install script, **GHCR container**,
+   **website `pages/`**, **Nix flake**. Dropped from `master`: AppImage, Homebrew Linux formula, OBS, E2B (stay on `v1`).
+3. **v1 flags are built now**, not refused, where the engines allow it:
+   - `--config <json|ini>`: port v1's loader (same keys).
+   - `--proxy <url>` / `--proxy-bypass <list>`: WebKitGTK `WebKitNetworkProxySettings`, WKWebView
+     `WKWebsiteDataStore.proxyConfigurations` (macOS 14+), WebView2 `--proxy-server` / `--proxy-bypass-list`.
+   - `--profile <name>`: a named profile dir under the data dir (created on first use); `--profile-dir` = base dir;
+     `--ephemeral`: nothing written (WebKitGTK ephemeral session, `WKWebsiteDataStore.nonPersistentDataStore`,
+     WebView2 InPrivate).
+   - `--width/--height`, `--no-sandbox`/`--max-renderers` (accepted, no effect), `--term-*` aliases, `/render` → `/view`.
+   - `--extension`: refused with a message (WebKitGTK has no extension API; not in 2.0.0).
+   - **Profile import** from the user's browsers (cookies, so sites stay signed in) into an anoa profile:
+     `anoa cookies import <chrome|chromium|edge|brave|firefox|safari> [--from-profile <name>]` against a running
+     browser, and `--import <browser>` at launch. Firefox: every OS (plain SQLite). Chrome family: Linux (v10 / v11
+     keyring key) and macOS (Keychain "… Safe Storage", one prompt); Windows Chrome 127+ app-bound encryption:
+     refused with a message. Safari: `Cookies.binarycookies`, needs Full Disk Access (message says so). SQLite is
+     vendored (amalgamation) so Windows/Firefox works without system libs.
+4. **anoa-engine repo: archived** after the move, README pointing to anoa-browser.
+5. **Jonggrang tooling dirs: dropped** from `master`.
