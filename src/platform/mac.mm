@@ -173,7 +173,18 @@ public:
         NSMutableArray* all = [NSMutableArray arrayWithArray:l.backList];
         if (l.currentItem) [all addObject:l.currentItem];
         [all addObjectsFromArray:l.forwardList];
-        if (index >= 0 && index < (int)all.count) [webView goToBackForwardListItem:all[index]];
+        if (index < 0 || index >= (int)all.count) return;
+        WKBackForwardListItem* item = all[index];
+        WKNavigation* nav = [webView goToBackForwardListItem:item];
+        // A move WebKit does not report (nil, or a back/forward cache restore with no delegate call at all, seen
+        // on macOS CI) would leave Page.navigateToHistoryEntry and whatever waits behind it hanging.
+        auto answer = [this] { if (awaitingStart && navReply) { auto r = navReply; navReply = nullptr; awaitingStart = false; r(std::nullopt); } };
+        if (!nav) return answer();
+        std::string tid = id;
+        NSURL* want = item.URL;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (gBrowser.tab(tid) == this && [webView.URL isEqual:want]) answer();
+        });
     }
     void callJS(int w, const std::string& body, const std::string& arg, std::function<void(bool, std::string, bool)> cb) override {
         [webView callAsyncJavaScript:ns(body) arguments:@{@"__wkPj" : ns(arg)} inFrame:nil inContentWorld:world(w)
