@@ -29,5 +29,7 @@ int agentSessionRun(AgentSession* s, const std::string& verb, std::vector<std::s
 
 // help.cpp
 int runHelp(const std::vector<std::string>& args, std::ostream& out, std::ostream& err);
+/// `anoa <verb> --help`: the help group that documents the verb, with no browser needed.
+int runVerbHelp(const std::string& verb, std::ostream& out, std::ostream& err);
 int runSkills(const std::vector<std::string>& args, std::ostream& out, std::ostream& err);
 const char* skillText(const std::string& name);

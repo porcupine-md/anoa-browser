@@ -19,18 +19,20 @@ cask "anoa" do
   # cask removes the old app and links this binary in its place.
   binary "anoa"
 
-  # Only v2's own directory: v1's data next to it is the user's to delete.
+  # Only what WKWebView writes for a binary named anoa: v1 (Qt) kept its data in
+  # ~/Library/Application Support/anoa, which is the user's to delete.
   zap trash: [
-    "~/Library/Application Support/anoa/v2",
-    "~/Library/Caches/anoa/v2",
+    "~/Library/WebKit/anoa",
+    "~/Library/Caches/anoa/WebKit",
+    "~/Library/HTTPStorages/anoa",
   ]
 
   caveats <<~EOS
     anoa #{version} is v2: it drives the system WebKit (WKWebView) instead of the
     bundled Chromium (Qt WebEngine) of v1.
 
-    v1 profiles are not migrated. v2 keeps its data in
-      ~/Library/Application Support/anoa/v2
-    and leaves v1's data where it was.
+    v1 profiles are not migrated: v2 keeps its data in WebKit's own store
+    (~/Library/WebKit/anoa) and leaves v1's data where it was. To bring your
+    sessions over: anoa cookies import chrome (or safari, firefox, ...).
   EOS
 end

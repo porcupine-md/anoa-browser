@@ -182,6 +182,8 @@ const Group kGroups[] = {
                                        no argument reads them from stdin
   anoa mcp                      serve every command as an MCP tool over stdio
                                        (starting a browser, it takes the browser options)
+      --attach-only                    never start a browser: fail if none is listening
+      --headed                         a browser it starts also shows its window
   anoa close                    stop the browser; returns once it is gone
 
   Add --json to any command for machine-readable output.
@@ -381,6 +383,18 @@ int runHelp(const std::vector<std::string>& args, std::ostream& out, std::ostrea
         if (args[0] == g.name) { printGroup(g, out); return kOk; }
     err << "anoa: no help group '" << args[0] << "' — try: anoa help\n";
     return kUsage;
+}
+
+int runVerbHelp(const std::string& verb, std::ostream& out, std::ostream& err) {
+    // The group that documents `anoa <verb>`: `anoa cookies import --help` must answer without a browser.
+    for (auto& g : kGroups) {
+        std::string body = g.body, key = "anoa " + verb;
+        for (size_t at = body.find(key); at != std::string::npos; at = body.find(key, at + 1)) {
+            char next = at + key.size() < body.size() ? body[at + key.size()] : '\n';
+            if (next == ' ' || next == '\n') { printGroup(g, out); return kOk; }
+        }
+    }
+    return runHelp({}, out, err);
 }
 
 const char* skillText(const std::string& name) { return name == "core" ? kCore : nullptr; }

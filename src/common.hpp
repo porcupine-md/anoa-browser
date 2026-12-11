@@ -14,7 +14,7 @@
 using json = nlohmann::json;
 
 inline const char* kAppVersion = "2.0.0";
-inline const char* kProduct = "AnoaEngine";
+inline const char* kProduct = "Anoa";
 
 struct Result {
     bool ok = true;

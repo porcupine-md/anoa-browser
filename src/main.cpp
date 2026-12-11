@@ -7,7 +7,9 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
 #include <iostream>
 #include <set>
@@ -115,6 +117,11 @@ int main(int argc, char** argv) {
             if (verbAt < 0 && (a == "--help" || a == "-h")) return runHelp({}, std::cout, std::cerr);
             if (verbAt < 0 && (a == "--version" || a == "-v")) { printf("anoa %s\n", kAppVersion); return 0; }
             rest.push_back(a);
+        }
+        {
+            const bool wantsHelp = std::any_of(argv + 1, argv + argc, [](const char* a) { return !strcmp(a, "--help") || !strcmp(a, "-h"); });
+            const char* verb = verbAt > 0 ? argv[verbAt] : (argc > 1 && std::string(argv[1]) == "mcp") ? "mcp" : nullptr;
+            if (wantsHelp && verb && std::string(verb) != "help") return runVerbHelp(verb, std::cout, std::cerr);
         }
         if (verbAt < 0 && argc > 1 && std::string(argv[1]) == "mcp") {
             SIGPIPE_IGNORE();
