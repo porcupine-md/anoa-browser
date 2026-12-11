@@ -11,10 +11,12 @@
 
 #include <iostream>
 #include <set>
+#include <thread>
 
 #include "agent/cli.hpp"
 #include "mcp/mcp.hpp"
 #include "browser.hpp"
+#include "import/cookies_import.hpp"
 #ifndef _WIN32
 #include "terminal/viewer.hpp"
 #endif
@@ -28,6 +30,47 @@ void runSelfTest();
 #define SIGPIPE_IGNORE() signal(SIGPIPE, SIG_IGN)
 #endif
 
+#ifdef _WIN32
+/// --import on Windows: WebView2's cookie store is reached through its CDP, so the import runs as the agent command
+/// would, against our own port, once the browser is up.
+static void importAfterStart(const std::string& spec) {
+    if (gBrowser.port < 0) {
+        fprintf(stderr, "anoa: --import on Windows needs --port: the cookies go in through the CDP endpoint once the browser is up\n");
+        return;
+    }
+    std::thread([spec] {
+        for (int i = 0; i < 300; i++, std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
+            int port = gBrowser.port;
+            sock_t fd = port > 0 ? netConnect("127.0.0.1", port) : kBadSock;
+            if (fd == kBadSock) continue;
+            netClose(fd);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));   // the first tab, which the command attaches to
+            auto colon = spec.find(':');
+            std::vector<std::string> args = {"cookies", "import", spec.substr(0, colon), "--port", std::to_string(port)};
+            if (colon != std::string::npos) args.insert(args.end(), {"--from-profile", spec.substr(colon + 1)});
+            if (!gBrowser.authToken.empty()) args.insert(args.end(), {"--token", gBrowser.authToken});
+            runAgentCommand(args);
+            return;
+        }
+    }).detach();
+}
+#else
+/// --import: read the other browser's cookies now; a failure is reported and the browser starts anyway.
+static std::vector<Cookie> importAtLaunch(const std::string& spec) {
+    std::vector<Cookie> out;
+    if (spec.empty()) return out;
+    cookieimport::Report r;
+    std::string e;
+    if (!cookieimport::importSpec(spec, &r, &e)) {
+        fprintf(stderr, "anoa: --import %s: %s\n", spec.c_str(), e.c_str());
+        return out;
+    }
+    fprintf(stderr, "%s", cookieimport::summary(r).c_str());
+    for (auto& c : r.cookies) out.push_back({c.name, c.value, c.domain, c.path, c.expires, c.httpOnly, c.secure, c.sameSite, ""});
+    return out;
+}
+#endif
+
 int main(int argc, char** argv) {
     gDebug = getenv("ANOA_DEBUG") != nullptr;
 #ifdef _WIN32
@@ -39,7 +82,7 @@ int main(int argc, char** argv) {
     // Agent commands (`anoa open …`, `anoa --tab t2 get text`) run and exit without
     // touching the UI toolkit. The verb is the first word that is not a flag or a flag's value.
     {
-        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind"};
+        static const std::set<std::string> valued = {"--tab", "--port", "-p", "--host", "--token", "--auth-token", "--bind", "--import"};
         std::vector<std::string> rest;
         int verbAt = -1;
         for (int i = 1; i < argc; i++) {
@@ -80,7 +123,7 @@ int main(int argc, char** argv) {
             return runAgentCommand(rest);
         }
     }
-    std::string startURL = "about:blank", profile;
+    std::string startURL = "about:blank", profile, importFrom;
     bool selfTest = false;
     // Chrome-compatible flags; unknown flags are ignored so puppeteer.launch() works.
     for (int i = 1; i < argc; i++) {
@@ -105,6 +148,8 @@ int main(int argc, char** argv) {
         } else if (startsWith(a, "--embed-origin=")) gBrowser.allowOrigins.insert(a.substr(15));
         else if (startsWith(a, "--download-dir=")) gBrowser.downloadDir = a.substr(15);
         else if (startsWith(a, "--user-data-dir=")) profile = a.substr(16);
+        else if (startsWith(a, "--import=")) importFrom = a.substr(9);
+        else if (a == "--import" && i + 1 < argc) importFrom = argv[++i];
         else if (a == "--help" || a == "-h") {
             printf("anoa %s — native webview browser with a Chrome DevTools Protocol endpoint\n\n"
                    "usage: anoa [url] [--remote-debugging-port=9222] [--remote-allow-origins=<origin,...|*>] [--user-data-dir=<path>] [--headless] [--auth-token=<secret|auto>]\n",
@@ -117,6 +162,7 @@ int main(int argc, char** argv) {
     if (!isLoopback(gBrowser.bindAddr) && gBrowser.authToken.empty()) { gBrowser.authToken = newId(); gBrowser.tokenGenerated = true; }
 #ifdef _WIN32
     (void)selfTest;
+    if (!importFrom.empty()) importAfterStart(importFrom);
     return runWindowsBrowser(startURL, profile);
 #else
     if (selfTest && gBrowser.port < 0) gBrowser.port = 0;
@@ -128,19 +174,25 @@ int main(int argc, char** argv) {
         if (p < 0) { fprintf(stderr, "anoa: cannot listen on %s:%d\n", gBrowser.bindAddr.c_str(), gBrowser.port); return 1; }
         gBrowser.port = p;
     }
-    Tab* first = gBrowser.newTab(startURL);
-    // Same line Chrome prints; puppeteer.launch() waits for it. Printed once the first page target exists,
-    // because clients list pages right after connecting (WebKitGTK announces tabs asynchronously).
-    auto announce = [selfTest] {
-        if (gBrowser.port >= 0) {
-            fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gBrowser.port, gBrowser.id.c_str());
-            fflush(stderr);
-            printBanner(gBrowser.headless ? "headless" : "windowed");
-        }
-        if (selfTest) runSelfTest();
+    auto openFirst = [startURL, selfTest] {
+        Tab* first = gBrowser.newTab(startURL);
+        // Same line Chrome prints; puppeteer.launch() waits for it. Printed once the first page target exists,
+        // because clients list pages right after connecting (WebKitGTK announces tabs asynchronously).
+        auto announce = [selfTest] {
+            if (gBrowser.port >= 0) {
+                fprintf(stderr, "\nDevTools listening on ws://127.0.0.1:%d/devtools/browser/%s\n", gBrowser.port, gBrowser.id.c_str());
+                fflush(stderr);
+                printBanner(gBrowser.headless ? "headless" : "windowed");
+            }
+            if (selfTest) runSelfTest();
+        };
+        if (gBrowser.tab(first->id)) announce();
+        else first->whenAnnounced.push_back(announce);
     };
-    if (gBrowser.tab(first->id)) announce();
-    else first->whenAnnounced.push_back(announce);
+    // --import: the cookies are in the store before the first tab loads, so its first request already carries them.
+    std::vector<Cookie> imported = importAtLaunch(importFrom);
+    if (imported.empty()) openFirst();
+    else platform::setCookies(gBrowser.defaultCtx.get(), imported, openFirst);
     platform::run();
     return 0;
 #endif

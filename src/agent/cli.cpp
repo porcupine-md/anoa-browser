@@ -5,6 +5,7 @@
 
 #include "cli.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <thread>
 
 #include "../common.hpp"
+#include "../import/cookies_import.hpp"
 #include "../net.hpp"
 #include "agent_script.hpp"
 #include "transport.hpp"
@@ -611,10 +613,33 @@ int cmdPdf(Session& s, Args a) {
     return writeDecoded(path, r.value.value("data", ""), "pdf");
 }
 
+/// Reads another browser's store here, on this machine, and sets the cookies through CDP like `cookies set` does.
+int cmdCookiesImport(Session& s, Args a, bool json_) {
+    std::string from = takeOption(a, "--from-profile"), domain = takeOption(a, "--domain");
+    if (a.size() != 1) return fail("cookies import takes one browser: chrome, chromium, edge, brave, firefox or safari", kUsage);
+    cookieimport::Report rep;
+    std::string e;
+    if (!cookieimport::importCookies(a[0], from, domain, &rep, &e)) return fail(e, startsWith(e, "unknown browser") ? kUsage : kFailed);
+    // In batches; Chromium (WebView2) fails a whole Network.setCookies call over one cookie it refuses, so a refused
+    // batch is retried one cookie at a time to find it.
+    const size_t kBatch = 200;
+    for (size_t i = 0; i < rep.cookies.size(); i += kBatch) {
+        json batch = json::array();
+        for (size_t j = i; j < std::min(rep.cookies.size(), i + kBatch); j++) batch.push_back(cookieimport::toCdp(rep.cookies[j]));
+        if (s.call("Network.setCookies", {{"cookies", batch}}).ok) continue;
+        for (auto& c : batch) if (!s.call("Network.setCookies", {{"cookies", json::array({c})}}).ok) rep.rejected++;
+    }
+    if (json_) printJson(cookieimport::toJson(rep));
+    else out() << cookieimport::summary(rep);
+    if ((int)rep.cookies.size() == rep.rejected && (rep.undecryptable || rep.rejected)) return fail("no cookie could be imported");
+    return kOk;
+}
+
 int cmdCookies(Session& s, Args a, bool json_) {
     std::string action = a.empty() ? "get" : a.front();
     if (!a.empty()) a.erase(a.begin());
     if (action == "list") action = "get";
+    if (action == "import") return cmdCookiesImport(s, a, json_);
     if (action == "clear") {
         auto r = s.call("Network.clearBrowserCookies");
         return r.ok ? kOk : fail("clear failed: " + r.error);
@@ -630,7 +655,7 @@ int cmdCookies(Session& s, Args a, bool json_) {
         out() << "set " << a[0] << "\n";
         return kOk;
     }
-    if (action != "get") return fail("cookies takes get, set or clear", kUsage);
+    if (action != "get") return fail("cookies takes get, set, clear or import", kUsage);
     auto r = s.call("Network.getCookies");
     if (!r.ok) return fail("cookies failed: " + r.error);
     auto cookies = r.value.value("cookies", json::array());

@@ -8,7 +8,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -69,6 +69,19 @@ const site = new Worker(`
 const sitePort = await new Promise(r => site.once('message', r));
 const ORIGIN = `http://127.0.0.1:${sitePort}`;
 const INDEX = `${ORIGIN}/`, PAGE2 = `${ORIGIN}/page2`;
+// A one-cookie Firefox profile for `cookies import`.
+const FF_PROFILE = join(tmp, 'firefox-profile');
+{
+  process.removeAllListeners('warning');   // node:sqlite is experimental and says so
+  const { DatabaseSync } = await import('node:sqlite');
+  mkdirSync(FF_PROFILE);
+  const db = new DatabaseSync(join(FF_PROFILE, 'cookies.sqlite'));
+  db.exec(`CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '', name TEXT, value TEXT, host TEXT,
+           path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER DEFAULT 0)`);
+  db.prepare("INSERT INTO moz_cookies(name, value, host, path, expiry, isSecure, isHttpOnly) VALUES('imp', 'orted', '127.0.0.1', '/', ?, 0, 0)")
+    .run(Math.floor(Date.now() / 1000) + 3600);
+  db.close();
+}
 writeFileSync(join(tmp, 'a.txt'), 'aaa');
 writeFileSync(join(tmp, 'b.txt'), 'bbbbb');
 
@@ -331,6 +344,13 @@ step('cookies --json', ['cookies', '--json'], ['browser_cookies', { json: true }
 step('cookies clear', ['cookies', 'clear'], ['browser_cookies', { action: 'clear' }], r => {
   ok(r); assert.equal(probe('document.cookie'), '');
 });
+// A Firefox store named by path, so no surface needs ANOA_IMPORT_ROOT (cookies_import.test.mjs covers discovery).
+step('cookies import firefox --from-profile', ['cookies', 'import', 'firefox', '--from-profile', FF_PROFILE],
+     ['browser_cookies_import', { browser: 'firefox', from_profile: FF_PROFILE }], { before: () => { reset(); anoa('cookies', 'clear'); }, after: r => {
+  ok(r); assert.match(r.text, /imported 1 cookie from Firefox/);
+  assert.match(probe('document.cookie'), /imp=orted/);
+  anoa('cookies', 'clear');
+} });
 for (const area of ['local', 'session']) {
   const store = `${area}Storage`;
   step(`storage ${area} set`, ['storage', area, 'set', 'k1', 'v1'], ['browser_storage', { area, action: 'set', key: 'k1', value: 'v1' }],

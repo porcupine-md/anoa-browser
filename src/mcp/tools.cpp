@@ -110,6 +110,15 @@ std::vector<McpTool> build() {
                 {"name", prop("string", "Cookie name, when setting.")}, {"value", prop("string", "Cookie value, when setting.")},
                 {"url", prop("string", "Scope a set cookie to this URL instead of the page's.")}, {"json", jsonProp()}}),
         {"action", "name", "value"}, {}, {{"url", "--url"}, {"json", "--json"}});
+    add("browser_cookies_import", "cookies",
+        "Copy the user's sessions from a browser installed on this machine, so sites they are signed in to stay signed in here. "
+        "Reads that browser's cookie store (macOS may ask once for Keychain access; Safari needs Full Disk Access) and reports "
+        "how many cookies came over and why any were skipped.",
+        schema({{"browser", enumProp({"chrome", "chromium", "edge", "brave", "firefox", "safari"}, "Which browser to import from.")},
+                {"from_profile", prop("string", "A profile name or a path to a profile directory, instead of the browser's default profile.")},
+                {"domain", prop("string", "Only cookies for this domain and its subdomains.")}, {"json", jsonProp()}},
+               {"browser"}),
+        {"browser"}, {"import"}, {{"from_profile", "--from-profile"}, {"domain", "--domain"}, {"json", "--json"}});
     add("browser_storage", "storage", "Read or change localStorage or sessionStorage.",
         schema({{"area", enumProp({"local", "session"}, "Which store.")},
                 {"action", withDefault(enumProp({"get", "set", "remove", "clear"}, "What to do. Defaults to reading: one key when key is given, else all."), "get")},

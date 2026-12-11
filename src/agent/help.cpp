@@ -22,6 +22,7 @@ const Group kGroups[] = {
                                        machine a token is always required (one is made if missing)
     --quiet                            no startup banner (the DevTools line stays)
     --user-data-dir <dir>              keep the default profile somewhere else
+    --import <browser>[:<profile>]     start with that browser's cookies (see cookies import)
     --remote-allow-origins <o,…|*>     allow WebSocket clients that send an Origin
 
   The browser is the session. Every command below attaches to one that is
@@ -94,6 +95,10 @@ const Group kGroups[] = {
   anoa cookies set <name> <value>  set one, scoped to the current page
       --url <url>                      scope it somewhere else instead
   anoa cookies clear            clear them all
+  anoa cookies import <browser>  copy your sessions from chrome, chromium, edge, brave,
+                                firefox or safari on this machine
+      --from-profile <name|path>       another profile than that browser's default
+      --domain <domain>                only cookies for this domain and its subdomains
 
   anoa storage local            everything in localStorage
   anoa storage local <key>      one key
