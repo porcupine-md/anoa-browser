@@ -360,7 +360,8 @@ environment.systemPackages = [ inputs.anoa.packages.${system}.anoa ];</pre>
         <div class="note">
           <p>On Windows, <strong>close the source browser first</strong>: it keeps its cookie
           database locked while it runs. <code>--import</code> on Windows also needs
-          <code>--port</code>, because the cookies go in through the CDP endpoint.</p>
+          <code>--port</code>, because the cookies go in through the CDP endpoint just after start:
+          the very first page may load without them; the next request has them.</p>
           <p>Cookies that are skipped — expired, undecryptable, refused — are counted, with each
           reason printed once. MCP: <code>browser_cookies_import</code>.</p>
         </div>
