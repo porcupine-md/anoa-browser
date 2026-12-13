@@ -177,7 +177,7 @@ finish or cancel a handoff, **Ctrl-Q** / **Ctrl-C** quit.
   `/view` on that port while the terminal is open. Quitting stops it. `--headed` also shows its window.
 - **A browser already listening:** it attaches (`--host`, `--port`, `--token`; v1's `--term-host`,
   `--term-port`, `--term-token` work too), and the browser keeps running when the terminal quits.
-- **`--cdp <url>`:** any CDP endpoint, `http://host:port` (first page) or `ws://…/devtools/page/<id>`; Chrome too.
+- **`--cdp <url>`:** attach to a browser through plain HTTP discovery (`http://host:port`) or a plain WebSocket (`ws://…/devtools/page/<id>`). Use a TLS-capable CDP client for `https://` and `wss://` endpoints.
 
 macOS and Linux only (not on Windows yet). Image modes inside tmux need tmux 3.4+ with `allow-passthrough`;
 otherwise use `--gfx halfblock`. `anoa help terminal` lists every flag.
