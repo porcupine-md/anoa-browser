@@ -1,0 +1,4 @@
+# Pages serves CSS with max-age=14400: a browser keeps an old style.css for four hours
+# next to a new index.html. no-cache makes it ask each time (a 304 thanks to the ETag).
+/*.css
+  Cache-Control: no-cache
