@@ -80,6 +80,20 @@ pre.term .c{color:var(--term-dim)}                       /* comments */
 pre.term .o{color:var(--term-dim)}                       /* command output */
 pre.term b{color:#fff;font-weight:600}
 
+/* the install command in the hero, with its Copy button */
+.hero>div{min-width:0}   /* a long command scrolls in its box instead of widening the column */
+.quick{position:relative;margin-top:22px}
+.quick pre.term{margin:0;padding-right:84px;white-space:pre-wrap;overflow-wrap:anywhere}
+.quick .copy{
+  position:absolute;top:50%;right:12px;transform:translateY(-50%);
+  font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:transparent;color:var(--term-accent);border:1px solid var(--term-accent);
+  border-radius:6px;padding:7px 10px;cursor:pointer;
+}
+.quick .copy:hover{background:var(--term-accent);color:var(--term-bg)}
+.quick-note{font-size:13.5px;color:var(--muted);margin:10px 0 0}
+.quick-note a{color:var(--accent)}
+
 /* ── sections ─────────────────────────────────────────────────────────────── */
 /* The nav is sticky and 57px tall, so an anchor jump used to land with the
    heading underneath it — every link in the docs sidebar arrived at a section

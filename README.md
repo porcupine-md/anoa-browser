@@ -24,8 +24,8 @@ anoa serves its native CDP behind the same endpoint. What that changes for v1 us
 `anoa` in `~/.local/bin`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh -s -- --version v2.0.0 --prefix /opt/anoa
+curl -fsSL https://anoa.jonggrang.dev/install.sh | sh
+curl -fsSL https://anoa.jonggrang.dev/install.sh | sh -s -- --version v2.0.0 --prefix /opt/anoa
 ```
 
 `--uninstall` removes it again. On Linux anoa uses the system WebKitGTK: it needs `libwebkit2gtk-4.1-0` (and

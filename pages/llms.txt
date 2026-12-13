@@ -33,7 +33,7 @@ are not available on Windows yet.
 
 ## Install
 
-- Script (macOS, Linux): `curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh` (options after `sh -s --`: `--version vX.Y.Z`, `--prefix DIR`, `--uninstall`)
+- Script (macOS, Linux): `curl -fsSL https://anoa.jonggrang.dev/install.sh | sh` (options after `sh -s --`: `--version vX.Y.Z`, `--prefix DIR`, `--uninstall`)
 - Homebrew (macOS 14+): `brew install --cask porcupine-md/tap/anoa`
 - Container: `docker run -p 9222:9222 ghcr.io/porcupine-md/anoa-browser` (starts with `--bind 0.0.0.0 --auth-token auto`; the token is in `docker logs`)
 - Nix: `nix run github:porcupine-md/anoa-browser -- --headless` (flakes must be enabled)

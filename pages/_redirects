@@ -1,0 +1,3 @@
+# The install script lives in the repo (scripts/install.sh); the site only points at it,
+# so `curl -fsSL https://anoa.jonggrang.dev/install.sh | sh` is never a stale copy.
+/install.sh https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh 302

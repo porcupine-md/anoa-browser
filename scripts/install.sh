@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install anoa from a GitHub release into ~/.local/bin (or <prefix>/bin). No root needed.
 #
-#   curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh
+#   curl -fsSL https://anoa.jonggrang.dev/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version v2.0.0 --prefix /opt/anoa
 #
 # Downloads the release tarball for this machine (anoa-macos-universal.tar.gz,

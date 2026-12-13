@@ -39,6 +39,12 @@
         <p class="lede">anoa is a browser driven from a shell, over MCP, or by any CDP
         client. One small binary on the web engine your system already has — WebKit on
         macOS and Linux, WebView2 on Windows — with CDP, MCP and a live view on one port.</p>
+        <div class="quick">
+<pre class="term"><span class="p">$</span> curl -fsSL https://anoa.jonggrang.dev/install.sh | sh</pre>
+          <button type="button" class="copy" data-copy="curl -fsSL https://anoa.jonggrang.dev/install.sh | sh">Copy</button>
+        </div>
+        <p class="quick-note">macOS and Linux, no root. Homebrew, Docker, Nix and Windows are
+        under <a href="#install">Install</a>.</p>
         <div class="badges">
           <span>latest <b>v2.0.0</b></span>
           <span>macOS · Linux · Windows</span>
@@ -232,7 +238,7 @@ const browser = await puppeteer.<b>connect</b>({ browserURL: 'http://localhost:9
   </div>
 
   <div class="panel" id="p-script" role="tabpanel" aria-labelledby="t-script">
-<pre class="term"><span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/porcupine-md/anoa-browser/master/scripts/install.sh | sh</pre>
+<pre class="term"><span class="p">$</span> curl -fsSL https://anoa.jonggrang.dev/install.sh | sh</pre>
     <p class="note">Puts <code>anoa</code> in <code>~/.local/bin</code> after checking it
     against the release's <code>SHA256SUMS</code>; no root. On Linux it needs
     <code>libwebkit2gtk-4.1-0</code>, and <code>xvfb</code> for <code>--headless</code>
@@ -310,6 +316,17 @@ const browser = await puppeteer.<b>connect</b>({ browserURL: 'http://localhost:9
     });
   });
 })();
+</script>
+<script>
+// The hero's install command: copy it as plain text, without the $ prompt.
+document.querySelectorAll('button.copy').forEach(function (b) {
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function () {
+      b.textContent = 'Copied';
+      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    });
+  });
+});
 </script>
 
 </body>
