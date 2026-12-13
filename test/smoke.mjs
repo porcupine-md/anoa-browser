@@ -78,7 +78,7 @@ try {
   });
   await step('screenshot', async () => {
     const png = await page.screenshot();
-    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(Buffer.from(png.subarray(1, 4)).toString(), 'PNG');
     const el = await (await page.$('#btn')).screenshot();
     assert.ok(el.length > 100);
     // A JPEG request has to come back as JPEG (macOS used to hand back PNG: the async snapshot handler read a
