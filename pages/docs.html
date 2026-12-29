@@ -379,7 +379,7 @@ environment.systemPackages = [ inputs.anoa.packages.${system}.anoa ];</pre>
             <tr><td><code>-p, --port &lt;n&gt;</code><br><code>--host &lt;h&gt;</code></td><td>The browser to show, default 127.0.0.1:9222. v1's <code>--term-port</code>, <code>--term-host</code> work too</td></tr>
             <tr><td><code>--token &lt;secret&gt;</code></td><td>The browser's token (or <code>$ANOA_TOKEN</code>). v1: <code>--term-token</code></td></tr>
             <tr><td><code>--auth-token &lt;secret|auto&gt;</code></td><td>The token to require when this command is the browser</td></tr>
-            <tr><td><code>--cdp &lt;url&gt;</code></td><td>Any CDP endpoint instead: <code>http://host:port</code> (first page) or <code>ws://…/devtools/page/&lt;id&gt;</code></td></tr>
+            <tr><td><code>--cdp &lt;url&gt;</code></td><td>Attach through plain HTTP discovery (<code>http://host:port</code>) or directly to a plain WebSocket (<code>ws://host:port/devtools/page/&lt;id&gt;</code>).</td></tr>
             <tr><td><code>--gfx &lt;mode&gt;</code></td><td><code>auto</code> · <code>halfblock</code> (truecolor, everywhere) · <code>iterm</code> (iTerm2, WezTerm) · <code>kitty</code> (kitty, Ghostty)</td></tr>
             <tr><td><code>--fps &lt;n&gt;</code></td><td>At most n frames a second, default 30</td></tr>
             <tr><td><code>--tab &lt;id|name&gt;</code></td><td>Start on this tab</td></tr>
@@ -387,7 +387,12 @@ environment.systemPackages = [ inputs.anoa.packages.${system}.anoa ];</pre>
             <tr><td><code>--headed</code></td><td>When this command is the browser, also show its window; the browser options apply then too</td></tr>
           </tbody>
         </table>
-        <p style="margin-top:18px">Keys: <kbd>Ctrl-L</kbd> address · <kbd>Ctrl-R</kbd> reload ·
+        <p style="margin-top:18px">For an existing <code>https://</code> or <code>wss://</code>
+        endpoint, use a client with TLS support. Playwright's <code>connectOverCDP()</code>
+        accepts the complete <code>wss://</code> URL from a
+        <a href="https://cloudbrowser.tv/virtual-browser#virtual-browser-automation">hosted Chrome desktop</a>.
+        Keep the full endpoint private if it contains a credential.</p>
+        <p>Keys: <kbd>Ctrl-L</kbd> address · <kbd>Ctrl-R</kbd> reload ·
         <kbd>Alt-←/→</kbd> back/forward · <kbd>Ctrl-N</kbd> next tab · <kbd>Ctrl-B</kbd> status bar ·
         <kbd>Ctrl-G</kbd> server links · <kbd>Ctrl-D</kbd>/<kbd>Ctrl-X</kbd> finish/cancel a handoff ·
         <kbd>Ctrl-Q</kbd> or <kbd>Ctrl-C</kbd> quit. Image modes inside tmux need tmux 3.4+ with
